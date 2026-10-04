@@ -91,7 +91,7 @@
 
 ### T-02 — P0：升级含 Critical RCE advisory 的 Next.js
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P0 / 发布阻断
 - 粗粒度工作量：S
 - 前置依赖：无
@@ -130,6 +130,15 @@ NODE_ENV=production npm run build
 ```
 
 **风险与回滚点**：依赖升级可能改变 Next.js 构建或运行行为。回滚点是 `package.json` 与 `package-lock.json` 的单独提交；只有审计和构建都通过才允许进入发布分支。
+
+**执行记录（2026-10-04）**
+
+- 修改：`next` 从 `16.3.3` 升级到 `16.3.8`，同步更新 `package-lock.json`。
+- 验证：`node -p "require('./node_modules/next/package.json').version"` 输出 `16.3.8`。
+- 验证：`npm audit --omit=dev --audit-level=high --json` 退出 0，Critical/High 为 0；剩余一个独立的 `dompurify` Low advisory 由 T-23 处理。
+- 验证：`npm test -- --runInBand`，86 suites / 792 tests 通过。
+- 验证：`NODE_ENV=production npm run build` 通过，构建显示 Next.js `16.3.8`。
+- 结果：满足本任务验收标准，可标记为已完成。
 
 ---
 
