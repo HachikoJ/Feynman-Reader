@@ -117,14 +117,24 @@ export function isAccountRequired(): boolean {
   return !isLocalAuthBypassEnabled()
 }
 
+export function safeAccountReturnTo(value: string | null | undefined, fallback = '/'): string {
+  const candidate = value?.trim()
+  if (!candidate || !candidate.startsWith('/') || candidate.startsWith('//') || candidate.includes('\\')) return fallback
+  try {
+    const parsed = new URL(candidate, 'https://reader.deline.top')
+    if (parsed.origin !== 'https://reader.deline.top') return fallback
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`
+  } catch {
+    return fallback
+  }
+}
+
 export function accountLoginHref(returnTo = '/'): string {
-  const safeReturnTo = returnTo.startsWith('/') && !returnTo.startsWith('//') ? returnTo : '/'
-  return `/login?returnTo=${encodeURIComponent(safeReturnTo)}`
+  return `/login?returnTo=${encodeURIComponent(safeAccountReturnTo(returnTo))}`
 }
 
 export function tokendanceLoginHref(returnTo = '/'): string {
-  const safeReturnTo = returnTo.startsWith('/') && !returnTo.startsWith('//') ? returnTo : '/'
-  return `/api/auth/tokendance/start/?returnTo=${encodeURIComponent(safeReturnTo)}`
+  return `/api/auth/tokendance/start/?returnTo=${encodeURIComponent(safeAccountReturnTo(returnTo))}`
 }
 
 export async function getAccount(): Promise<AccountState> {

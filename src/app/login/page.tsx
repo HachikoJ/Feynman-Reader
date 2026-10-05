@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { ArrowLeft, CircleX, ExternalLink, LogIn, RefreshCw, ShieldCheck, UserRound } from 'lucide-react'
-import { getAccount, isLocalAuthBypassEnabled, isWatchaOAuthEnabled, tokendanceLoginHref, type AccountUser } from '@/lib/accountClient'
+import { getAccount, isLocalAuthBypassEnabled, isWatchaOAuthEnabled, safeAccountReturnTo, tokendanceLoginHref, type AccountUser } from '@/lib/accountClient'
 import WatchaLogo from '@/components/WatchaLogo'
 
 export default function LoginPage() {
@@ -48,7 +48,7 @@ export default function LoginPage() {
       const data = await response.json().catch(() => ({})) as { error?: string; user?: AccountUser }
       if (!response.ok) throw new Error(data.error || (mode === 'register' ? '注册失败。' : '登录失败。'))
       const target = new URLSearchParams(window.location.search).get('returnTo')
-      window.location.assign(target && target.startsWith('/') ? target : '/')
+      window.location.assign(safeAccountReturnTo(target))
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : '操作失败，请稍后重试。')
     } finally {

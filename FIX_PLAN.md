@@ -521,7 +521,7 @@ npm test -- --runInBand -- src/app/api/auth src/lib/server
 
 ### T-12 — P1：修复登录后的开放重定向
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P1
 - 粗粒度工作量：S
 - 前置依赖：无
@@ -554,6 +554,13 @@ npm test -- --runInBand -- src/app/api/auth src/lib/server
 - `npm test -- --runInBand -- src/app/login`。
 
 **风险与回滚点**：低风险；回滚点是 login page 单独提交，不回滚共享安全 helper 的其他调用。
+
+**执行记录（2026-10-05）**
+
+- 修改：新增客户端 `safeAccountReturnTo()`，登录页、密码登录成功跳转、账号登录链接和 TokenDance 登录链接统一使用同源校验；拒绝 `//`、绝对 URL 和反斜杠。
+- 测试：账号 client 测试覆盖外站、协议相对 URL、反斜杠和合法 query/hash；login page/server auth 现有测试继续通过。
+- 验证：`npm test -- --runInBand src/lib/__tests__/accountClient.test.ts src/app/login/__tests__/page.test.tsx src/lib/server/__tests__/auth.test.ts`，3 suites / 19 tests 通过。
+- 结果：满足本任务验收标准，可标记为已完成。
 
 ---
 

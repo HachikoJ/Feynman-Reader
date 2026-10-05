@@ -5,7 +5,7 @@ jest.mock('../store', () => ({
   resetStoreCache: jest.fn(),
 }))
 
-import { logout } from '../accountClient'
+import { logout, safeAccountReturnTo, accountLoginHref, tokendanceLoginHref } from '../accountClient'
 import { flushPendingStoreWrites, resetStoreCache } from '../store'
 
 describe('account logout', () => {
@@ -38,5 +38,21 @@ describe('account logout', () => {
     await expect(logout()).resolves.toBeUndefined()
     expect(fetchMock).toHaveBeenCalledWith('/api/auth/logout/', { method: 'POST', credentials: 'include' })
     expect(resetStoreCache).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('account return targets', () => {
+  it.each([
+    ['//evil.example', '/'],
+    ['https://evil.example/account', '/'],
+    ['\\\\evil.example\\account', '/'],
+    ['/account?tab=assistant#keys', '/account?tab=assistant#keys'],
+  ])('normalizes %s to %s', (value, expected) => {
+    expect(safeAccountReturnTo(value)).toBe(expected)
+  })
+
+  it('uses the same safe target for both login links', () => {
+    expect(accountLoginHref('//evil.example')).toBe('/login?returnTo=%2F')
+    expect(tokendanceLoginHref('//evil.example')).toBe('/api/auth/tokendance/start/?returnTo=%2F')
   })
 })
