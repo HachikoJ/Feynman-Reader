@@ -2,7 +2,12 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Script } from 'node:vm'
 
-const script = readFileSync(resolve(process.cwd(), 'scripts/verify-admin-security.mjs'), 'utf8').replace("import pg from 'pg'", '')
+const script = readFileSync(resolve(process.cwd(), 'scripts/verify-admin-security.mjs'), 'utf8')
+  .replace("import pg from 'pg'", '')
+  // The VM intentionally evaluates the migration logic without an ESM loader.
+  // Keep the SSL helper's production contract covered by databaseSsl.test.ts;
+  // this test only verifies administrator identity and SQL sequencing.
+  .replace("import { databaseSslConfig } from './database-ssl.mjs'", 'const databaseSslConfig = () => false')
 const adminId = '00000000-0000-4000-8000-000000000001'
 const subject = 'fixture-watcha-admin'
 const boundRole = { user_id: adminId, tokendance_subject: subject, role: 'super_admin' }
