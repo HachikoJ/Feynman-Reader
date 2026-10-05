@@ -8,6 +8,7 @@ jest.mock('@/lib/server/persistence', () => ({
 }))
 
 import { hashPassword } from '@/lib/server/auth'
+import { resetAuthRateLimitsForTests } from '@/lib/server/authRateLimit'
 import { POST } from '../route'
 
 describe('password login transition', () => {
@@ -15,6 +16,7 @@ describe('password login transition', () => {
 
   afterEach(() => {
     jest.clearAllMocks()
+    resetAuthRateLimitsForTests()
     if (previous === undefined) delete process.env.FEYNMAN_WATCHA_OAUTH_ENABLED
     else process.env.FEYNMAN_WATCHA_OAUTH_ENABLED = previous
   })
@@ -39,5 +41,29 @@ describe('password login transition', () => {
       body: JSON.stringify({ username: 'reader', password: 'password123' }),
     }))
     expect(response.status).toBe(200)
+  })
+
+  it('rejects oversized chunked credentials before touching persistence', async () => {
+    process.env.FEYNMAN_WATCHA_OAUTH_ENABLED = 'false'
+    const response = await POST(new Request('https://reader.deline.top/api/auth/password/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'reader', password: 'x'.repeat(20_000) }),
+    }))
+    expect(response.status).toBe(413)
+    expect(findByUsername).not.toHaveBeenCalled()
+  })
+
+  it('returns 429 before password verification after repeated failures', async () => {
+    process.env.FEYNMAN_WATCHA_OAUTH_ENABLED = 'false'
+    findByUsername.mockResolvedValue(null)
+    findPasswordHashByUsername.mockResolvedValue(null)
+    const request = () => new Request('https://reader.deline.top/api/auth/password/login', {
+      method: 'POST',
+      headers: { 'x-real-ip': '198.51.100.21' },
+      body: JSON.stringify({ username: 'locked-reader', password: 'wrong' }),
+    })
+    for (let index = 0; index < 5; index += 1) await expect(POST(request())).resolves.toHaveProperty('status', 401)
+    await expect(POST(request())).resolves.toHaveProperty('status', 429)
+    expect(findByUsername).toHaveBeenCalledTimes(5)
   })
 })

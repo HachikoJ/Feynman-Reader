@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { normalizeUsername } from '@/lib/server/auth'
 import { getPersistence, isPersistenceUnavailable } from '@/lib/server/persistence'
 import { sessionUserId } from '@/lib/server/sessionUser'
+import { readJsonBody, requestBodyErrorResponse } from '@/lib/server/requestBody'
 
 export const runtime = 'nodejs'
 
@@ -37,7 +38,7 @@ export async function PATCH(request: Request): Promise<NextResponse> {
   try {
     const userId = await sessionUserId(request)
     if (!userId) return NextResponse.json({ error: '未登录。' }, { status: 401 })
-    const body = await request.json() as { username?: unknown; displayName?: unknown; avatarUrl?: unknown }
+    const body = await readJsonBody<{ username?: unknown; displayName?: unknown; avatarUrl?: unknown }>(request, 2 * 1024 * 1024)
     const store = getPersistence()
     if (body.username === undefined && body.displayName === undefined && body.avatarUrl === undefined) return NextResponse.json({ error: '没有需要更新的资料。' }, { status: 400 })
     const rawUsername = typeof body.username === 'string' ? body.username.trim() : ''
@@ -64,6 +65,8 @@ export async function PATCH(request: Request): Promise<NextResponse> {
     if (!user) return NextResponse.json({ error: '账号不存在。' }, { status: 404 })
     return NextResponse.json({ user, profile: saved }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
+    const bodyError = requestBodyErrorResponse(error)
+    if (bodyError) return NextResponse.json({ error: bodyError.message }, { status: bodyError.status })
     if (isPersistenceUnavailable(error)) return NextResponse.json({ error: '账号服务数据库尚未配置或迁移未完成。' }, { status: 503 })
     return NextResponse.json({ error: error instanceof Error ? error.message : '账号资料保存失败。' }, { status: 400 })
   }

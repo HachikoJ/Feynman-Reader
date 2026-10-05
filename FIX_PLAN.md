@@ -341,7 +341,7 @@ npm run migrate:admin -- --dry-run   # 若项目已有 dry-run；否则使用隔
 
 ### T-08 — P1：给认证接口增加防暴力和有界请求体
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P1
 - 粗粒度工作量：L
 - 前置依赖：无
@@ -379,6 +379,14 @@ npm run migrate:admin -- --dry-run   # 若项目已有 dry-run；否则使用隔
 - 运行 `npm run lint` 和生产构建。
 
 **风险与回滚点**：可能误伤共享 NAT 用户。限流先在 staging 观察，再逐步启用；保留单独的策略配置和计数数据迁移回滚方案。
+
+**执行记录（2026-10-05）**
+
+- 修改：新增有界流式 JSON reader，登录/注册/改密/资料/账号合并在解析前分别执行 16 KB 或 2 MB 上限，`Content-Length` 和 chunked body 均受限；超限统一返回 413。
+- 修改：新增账户失败锁定（5 次 / 15 分钟）、登录 IP 频率限制（30 次 / 15 分钟）、注册/改密/合并 IP 限制，并设置 `Retry-After`；限流状态有过期清理和容量上限，事件以不含用户名/IP 的结构化日志写出。
+- 测试：新增 request body、限流单元测试；登录 route 覆盖 chunked 超限、连续失败后 429；现有 password change、账号合并和全部 auth route 测试继续通过。
+- 验证：`npm test -- --runInBand src/app/api/auth src/app/api/account/merge-password-account src/lib/server/__tests__/requestBody.test.ts src/lib/server/__tests__/authRateLimit.test.ts`，7 suites / 22 tests 通过；`npm run lint -- --quiet` 和 `NODE_ENV=production npm run build` 通过。
+- 结果：满足本任务验收标准，可标记为已完成。当前部署为单 PM2 fork；若未来扩容为多实例，需把同一限流接口迁移到共享存储后再扩容。
 
 ---
 

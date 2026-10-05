@@ -3,6 +3,8 @@ import { hashPassword, verifyPassword } from '@/lib/server/auth'
 import { getPersistence, isPersistenceUnavailable } from '@/lib/server/persistence'
 import { isPasswordAuthEnabled } from '@/lib/server/authConfig'
 import { sessionUserId } from '@/lib/server/sessionUser'
+import { checkAuthOperationRateLimit } from '@/lib/server/authRateLimit'
+import { readJsonBody, requestBodyErrorResponse } from '@/lib/server/requestBody'
 
 export const runtime = 'nodejs'
 
@@ -11,7 +13,9 @@ export async function PATCH(request: Request): Promise<NextResponse> {
   try {
     const userId = await sessionUserId(request)
     if (!userId) return NextResponse.json({ error: '未登录。' }, { status: 401 })
-    const body = await request.json() as { currentPassword?: unknown; newPassword?: unknown }
+    const body = await readJsonBody<{ currentPassword?: unknown; newPassword?: unknown }>(request, 16 * 1024)
+    const rate = checkAuthOperationRateLimit(request, 'password-change')
+    if (!rate.allowed) return NextResponse.json({ error: '密码修改尝试过于频繁，请稍后再试。' }, { status: 429, headers: { 'Retry-After': String(rate.retryAfter) } })
     const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : ''
     const newPassword = typeof body.newPassword === 'string' ? body.newPassword : ''
     const store = getPersistence()
@@ -27,6 +31,8 @@ export async function PATCH(request: Request): Promise<NextResponse> {
     await store.revokeUserSessions(userId)
     return NextResponse.json({ ok: true })
   } catch (error) {
+    const bodyError = requestBodyErrorResponse(error)
+    if (bodyError) return NextResponse.json({ error: bodyError.message }, { status: bodyError.status })
     if (isPersistenceUnavailable(error)) return NextResponse.json({ error: '账号服务数据库尚未配置或迁移未完成。' }, { status: 503 })
     return NextResponse.json({ error: error instanceof Error ? error.message : '修改密码失败。' }, { status: 400 })
   }
