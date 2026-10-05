@@ -13,6 +13,7 @@ interface Props {
 
 interface AccountAccessValue {
   user: AccountUser | null
+  userId: string | null
   configured: boolean
   checking: boolean
   isAuthenticated: boolean
@@ -27,6 +28,7 @@ export function useAccountAccess(): AccountAccessValue {
   if (!value) {
     return {
       user: null,
+      userId: null,
       configured: false,
       checking: false,
       // Standalone component consumers (including unit tests) retain the
@@ -92,7 +94,7 @@ export default function AuthGuard({ children }: Props) {
     try {
       await migrateLocalData(localMigration.payload)
       await clearMigratedLocalData()
-      await initializeStore()
+      await initializeStore({ authenticated: true, userId: user?.id })
       setLocalMigration({ ...localMigration, hasData: false, payload: null })
       setMigrationState({ ...migrationState!, status: 'completed', completedAt: new Date().toISOString() })
     } catch (error) {
@@ -105,6 +107,7 @@ export default function AuthGuard({ children }: Props) {
   const localOnlyMode = isLocalAuthBypassEnabled()
   const accessValue: AccountAccessValue = {
     user,
+    userId: user?.id || null,
     configured: !serviceUnavailable,
     checking,
     isAuthenticated: Boolean(user) || isLocalAuthBypassEnabled(),

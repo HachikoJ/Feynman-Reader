@@ -177,4 +177,38 @@ describe('cloud persistence round trips', () => {
     await flushPendingStoreWrites()
     expect(requests).toEqual([{ url: '/api/account/ai-usage/', method: 'POST', body: { record } }])
   })
+
+  it('reloads the store when the authenticated account identity changes', async () => {
+    resetStoreCache()
+    remote = snapshot([book('account-a-book')])
+    await initializeStore({ authenticated: true, userId: 'account-a' })
+    expect(getBooks().map(saved => saved.id)).toEqual(['account-a-book'])
+
+    remote = snapshot([book('account-b-book')])
+    await initializeStore({ authenticated: true, userId: 'account-b' })
+    expect(getBooks().map(saved => saved.id)).toEqual(['account-b-book'])
+    expect(getBook('account-a-book')).toBeUndefined()
+  })
+
+  it('does not repopulate the cache when an old initialization finishes after reset', async () => {
+    resetStoreCache()
+    const gate = deferred<Response>()
+    const started = deferred<void>()
+    const originalHandle = handle
+    handle = async (url, init) => {
+      if (url.includes('/account/data/')) {
+        started.resolve()
+        return gate.promise
+      }
+      return originalHandle(url, init)
+    }
+
+    const initializing = initializeStore({ authenticated: true, userId: 'account-a' })
+    await started.promise
+    resetStoreCache()
+    gate.resolve(Response.json(snapshot([book('account-a-book')])))
+
+    await expect(initializing).rejects.toThrow('STORE_SESSION_CHANGED')
+    expect(getBooks()).toEqual([])
+  })
 })

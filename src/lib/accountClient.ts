@@ -153,8 +153,17 @@ export async function getAccount(): Promise<AccountState> {
 }
 
 export async function logout(): Promise<void> {
+  const store = await import('./store')
+  try {
+    await store.flushPendingStoreWrites()
+  } catch (error) {
+    // Logging out must still revoke the session. resetStoreCache below drops
+    // the failed old-account queue so it cannot run under a new account.
+    console.error('Failed to flush account data before logout:', error)
+  }
   const response = await fetch('/api/auth/logout/', { method: 'POST', credentials: 'include' })
   if (!response.ok && response.status !== 204) throw new Error('退出登录失败。')
+  store.resetStoreCache()
   accountCache = null
   invalidateAccountDataCache()
 }

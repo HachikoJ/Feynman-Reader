@@ -201,7 +201,7 @@ function GitHubMark() {
 }
 
 function ReaderWorkspaceContent() {
-  const { hasSignedInAccount, checking: checkingAccount } = useAccountAccess()
+  const { hasSignedInAccount, userId, checking: checkingAccount } = useAccountAccess()
   const localOnlyMode = isLocalAuthBypassEnabled()
   const [view, setView] = useState<View>('bookshelf')
   const [settings, setSettings] = useState<AppSettings>({
@@ -297,7 +297,7 @@ function ReaderWorkspaceContent() {
 
     const initialize = async () => {
       try {
-        await initializeStore({ authenticated: hasSignedInAccount })
+        await initializeStore({ authenticated: hasSignedInAccount, userId })
       } catch (error) {
         logger.error('Learning data initialization failed:', error)
         if (!cancelled) {
@@ -375,7 +375,7 @@ function ReaderWorkspaceContent() {
       if (storageErrorTimer !== null) clearTimeout(storageErrorTimer)
       unsubscribePersistenceErrors()
     }
-  }, [checkingAccount, hasSignedInAccount, initializationAttempt, localOnlyMode])
+  }, [checkingAccount, hasSignedInAccount, userId, initializationAttempt, localOnlyMode])
 
   const handleSettingsChange = (newSettings: AppSettings) => {
     setSettings(newSettings)

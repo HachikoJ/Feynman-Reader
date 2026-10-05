@@ -257,6 +257,8 @@ let aiUsageCache: AIUsageRecord[] = []
 let bookListsCache: BookList[] = []
 let bookRelationsCache: BookRelation[] = []
 let initializationPromise: Promise<void> | null = null
+let initializationIdentity: string | null = null
+let storeEpoch = 0
 let settingsWriteQueue = Promise.resolve()
 let booksWriteQueue = Promise.resolve()
 let aiUsageWriteQueue = Promise.resolve()
@@ -275,6 +277,20 @@ const aiUsageListeners = new Set<() => void>()
 const booksListeners = new Set<() => void>()
 export type PersistenceErrorCode = 'auth' | 'payload-too-large' | 'network' | 'server' | 'local' | 'unknown'
 export type PersistenceErrorInfo = Error & { scope?: string; code?: PersistenceErrorCode; status?: number; retryable?: boolean }
+
+type StoreInitializationOptions = { authenticated?: boolean; userId?: string | null }
+
+function storeIdentity(options: StoreInitializationOptions): string {
+  if (options.userId) return `account:${options.userId}`
+  if (options.authenticated === true) return 'account:unknown'
+  if (options.authenticated === false) return 'anonymous'
+  if (isLocalAuthBypassEnabled()) return 'local'
+  return initializationIdentity || 'anonymous'
+}
+
+function assertStoreEpoch(epoch: number): void {
+  if (storeEpoch !== epoch) throw new Error('STORE_SESSION_CHANGED')
+}
 
 function notifyBooksChanged(): void {
   booksListeners.forEach(listener => {
@@ -611,9 +627,14 @@ function normalizeBookLearningState(book: Book): Book {
   return { ...normalized, bestScore, status }
 }
 
-export async function initializeStore(options: { authenticated?: boolean } = {}): Promise<void> {
+export async function initializeStore(options: StoreInitializationOptions = {}): Promise<void> {
   if (typeof window === 'undefined') return
-  if (initializationPromise) return initializationPromise
+  const identity = storeIdentity(options)
+  if (initializationPromise && initializationIdentity === identity) return initializationPromise
+  if (initializationPromise && initializationIdentity !== identity) resetStoreCache()
+
+  const epoch = storeEpoch
+  initializationIdentity = identity
 
   initializationPromise = (async () => {
     // Logged-in production users use the server-backed snapshot. IndexedDB is
@@ -624,12 +645,14 @@ export async function initializeStore(options: { authenticated?: boolean } = {})
         const accountResponse = await fetchWithRetry('/api/auth/me/', { credentials: 'include', cache: 'no-store' }, 3, {
           retryStatuses: new Set([408, 425, 429, 500, 502, 503, 504]),
         })
+        assertStoreEpoch(epoch)
         if (accountResponse.status === 401 || accountResponse.status === 403) {
           authenticated = false
         } else {
           if (accountResponse.status === 503) throw new Error('学习数据服务暂不可用，请稍后重试。')
           if (!accountResponse.ok) throw new Error('登录状态已失效，请重新登录。')
           const account = await accountResponse.json() as { user?: unknown }
+          assertStoreEpoch(epoch)
           authenticated = Boolean(account.user)
         }
       }
@@ -642,10 +665,12 @@ export async function initializeStore(options: { authenticated?: boolean } = {})
             }),
             fetch('/api/account/api-key/', { credentials: 'include', cache: 'no-store' }).catch(() => null),
           ])
+          assertStoreEpoch(epoch)
           if (cloudResponse.status === 401 || cloudResponse.status === 403) throw new Error('登录状态已失效，请重新登录。')
           if (cloudResponse.status === 503) throw new Error('学习数据服务暂时繁忙，请稍后重试。')
           if (!cloudResponse.ok) throw new Error(`无法读取学习数据（HTTP ${cloudResponse.status}）。`)
           const cloudPayload = await cloudResponse.json()
+          assertStoreEpoch(epoch)
           const normalized = normalizeImportData(cloudPayload)
           if (!normalized.valid) throw new Error(normalized.error)
           const data = normalized.data
@@ -653,6 +678,7 @@ export async function initializeStore(options: { authenticated?: boolean } = {})
           const keyPayload = keyStatus?.ok === true
             ? await keyStatus.json().catch(() => ({})) as { configured?: unknown; providers?: { tokendance?: unknown; deepseek?: unknown } }
             : {}
+          assertStoreEpoch(epoch)
           const configuredProvider = data.settings.aiProvider === 'deepseek' ? 'deepseek' : 'tokendance'
           const serverKeyConfigured = Boolean(keyPayload.providers
             ? keyPayload.providers[configuredProvider]
@@ -673,12 +699,14 @@ export async function initializeStore(options: { authenticated?: boolean } = {})
     }
 
     await initDB()
+    assertStoreEpoch(epoch)
     const [settings, books, aiUsageRecords, bookOrganization] = await Promise.all([
       getIndexedDBSettings(),
       getIndexedDBBooks(),
       getIndexedDBAIUsageRecords(),
       getIndexedDBBookOrganization()
     ])
+    assertStoreEpoch(epoch)
 
     const quotes = settings.quotes || (settings as any).customQuotes || []
     const theme = settings.theme === 'cyber' ? 'light' : settings.theme
@@ -743,7 +771,10 @@ export async function initializeStore(options: { authenticated?: boolean } = {})
       if (book !== loadedBooks[index]) persistBook(book)
     })
   })().catch(error => {
-    initializationPromise = null
+    if (storeEpoch === epoch) {
+      initializationPromise = null
+      initializationIdentity = null
+    }
     throw error
   })
 
@@ -1281,6 +1312,7 @@ export function restoreBook(book: Book): void {
 
 /** Reset in-memory state after the browser database has been deleted. */
 export function resetStoreCache(): void {
+  storeEpoch += 1
   if (cloudSnapshotTimer !== null) clearTimeout(cloudSnapshotTimer)
   cloudSnapshotTimer = null
   cloudSnapshotPending = false
@@ -1290,6 +1322,7 @@ export function resetStoreCache(): void {
   bookListsCache = []
   bookRelationsCache = []
   initializationPromise = null
+  initializationIdentity = null
   settingsWriteQueue = Promise.resolve()
   booksWriteQueue = Promise.resolve()
   aiUsageWriteQueue = Promise.resolve()

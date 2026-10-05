@@ -46,7 +46,7 @@
 
 ### T-01 — P0：隔离账号切换时的客户端数据状态
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P0 / 发布阻断
 - 粗粒度工作量：L
 - 前置依赖：无
@@ -86,6 +86,15 @@
 - `npm run lint && NODE_ENV=production npm run build`。
 
 **风险与回滚点**：高风险。回滚点是 store 身份隔离提交；回滚前保留旧测试和 release 目录，不回滚数据库数据。
+
+**执行记录（2026-10-05）**
+
+- 修改：为 store 增加 `account:<userId>` 身份键和 epoch；账号身份变化时不复用旧初始化 promise，旧异步初始化在 epoch 变化后抛出 `STORE_SESSION_CHANGED`。
+- 修改：`AuthGuard`/`ReaderWorkspace` 传递 `userId`；登出前 flush 旧账号写队列，登出成功后 reset store cache。
+- 测试：新增 `/Users/wilson/Documents/Codex/Feynman Reader/src/lib/__tests__/accountClient.test.ts`，覆盖 flush→logout→reset 顺序和 flush 失败仍撤销 session；新增 store-cloud 账号切换和旧初始化回写测试。
+- 验证：`npm test -- --runInBand src/lib/__tests__/store-cloud.test.ts src/lib/__tests__/accountClient.test.ts src/components/__tests__/AuthGuard.test.ts`，3 suites / 16 tests 通过。
+- 验证：`NODE_ENV=production npm run build` 通过，TypeScript 检查通过。
+- 结果：满足本任务验收标准，可标记为已完成。
 
 ---
 
