@@ -1,4 +1,4 @@
-import OpenAI from 'openai'
+import type OpenAI from 'openai'
 import { logger } from './logger'
 import { secureSystemPrompt, secureUserMessage } from './promptSecurity'
 import { addAIUsageRecord, getSettings } from './store'
@@ -19,6 +19,10 @@ export const DEEPSEEK_OFFICIAL_CHANNEL_SUNSET = 'DEEPSEEK_OFFICIAL_CHANNEL_SUNSE
 export const TOKENDANCE_CHANNEL_DISABLED = 'TOKENDANCE_CHANNEL_DISABLED'
 export const AI_CONTEXT_LIMIT_EXCEEDED = 'AI_CONTEXT_LIMIT_EXCEEDED'
 export const AI_OUTPUT_INCOMPLETE = 'AI_OUTPUT_INCOMPLETE'
+
+async function loadOpenAI(): Promise<typeof import('openai').default> {
+  return (await import('openai')).default
+}
 
 const DOCUMENT_CONTEXT_FALLBACK_RATIOS = [0.75, 0.5, 0.25] as const
 const BOOK_INFO_DOCUMENT_CONTEXT_CHARS = 120_000
@@ -472,6 +476,7 @@ export async function createDeepSeekClient(apiKey: string, provider?: 'tokendanc
         ...(useServerProxy ? { 'X-Feynman-AI-Provider': resolvedProvider } : {}),
       }
     : (useServerProxy ? { 'X-Feynman-AI-Provider': resolvedProvider } : undefined)
+  const OpenAI = await loadOpenAI()
   return new OpenAI({
     baseURL: useServerProxy ? serverProxyBaseUrl : (useTokendance ? TOKENDANCE_GATEWAY_URL : 'https://api.deepseek.com'),
     apiKey: useServerProxy ? 'server-managed' : apiKey,
@@ -498,7 +503,8 @@ export async function validateDeepSeekApiKey(apiKey: string, client?: OpenAI, pr
     await aiRequestManager.run({ task: 'api-key-validation' }, () => fetchTokendanceBalance(apiKey))
     return
   }
-  const validationClient = client ?? new OpenAI({
+  const OpenAI = client ? null : await loadOpenAI()
+  const validationClient = client ?? new OpenAI!({
     baseURL: 'https://api.deepseek.com',
     apiKey,
     dangerouslyAllowBrowser: true

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useRef, useEffect } from 'react'
-import OpenAI from 'openai'
+import type OpenAI from 'openai'
 import { logger } from '@/lib/logger'
 import { Language, t } from '@/lib/i18n'
 import { AI_CONTEXT_LIMIT_EXCEEDED, AI_OUTPUT_INCOMPLETE, chat, createDeepSeekClient } from '@/lib/deepseek'

@@ -6,6 +6,7 @@
     "dev": "next dev --webpack -p 8080",
     "prebuild": "node scripts/copy-pdf-worker.mjs",
     "build": "next build --webpack",
+    "check:bundle": "node scripts/check-client-bundle.mjs",
     "postbuild": "node scripts/sanitize-static-export.mjs",
     "start": "next start -p 8080 -H 127.0.0.1",
     "lint": "eslint .",
