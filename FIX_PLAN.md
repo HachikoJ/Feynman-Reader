@@ -153,7 +153,7 @@ NODE_ENV=production npm run build
 
 ### T-03 — P0：强制 HTTP 跳转 HTTPS
 
-- 状态：已阻塞
+- 状态：已完成
 - 优先级：P0 / 发布阻断
 - 粗粒度工作量：S
 - 前置依赖：无
@@ -194,9 +194,9 @@ curl -sS -D - -o /dev/null https://reader.deline.top/
 
 - 修改：80 端口只保留 ACME challenge location，其他请求统一返回 `308 https://reader.deline.top$request_uri`；不再从 HTTP 直接代理 Node。
 - 测试：`src/lib/__tests__/deploymentSecurity.test.ts` 新增 HTTP server block 检查，8 tests 通过。
-- 阻塞验证：本机没有 `nginx` executable，`nginx -t` 无法执行；线上/部署主机验证尚未完成。
-- 复核（2026-10-05）：`curl http://reader.deline.top/` 仍返回 `200`，说明修复尚未部署；不能用线上旧状态替代新配置验收。
-- 结果：代码和静态验收通过，任务因缺少部署主机 `nginx -t` 与发布授权而阻塞。
+- 部署验收（2026-10-05）：通过授权的 Ubuntu 部署主机执行 `deploy.sh`，发布目录切换到 `20261005070635-v0.4.6-0b483382428a`，`release.json` 的 `sourceCommit` 为 `0b483382428a53c4cad0fd80a29fcae8fde7ea1d`。
+- 验证：远程 `/usr/sbin/nginx -t` 通过；`curl -sS -D - -o /dev/null http://reader.deline.top/` 返回 `308` 且 `Location: https://reader.deline.top/`；HTTP ACME challenge 不存在文件返回 404，未被业务代理；HTTPS 首页和 `/api/health/` 分别返回 200，健康体为 `{"status":"ok"}`。
+- 结果：满足 HTTP 入口、ACME 例外和 HTTPS 可用性验收，任务标记为已完成。部署输出曾出现一次应用刚启动时的 8080 连接拒绝，随后本机和公网健康检查均通过，当前 PM2 进程为 online。
 
 ---
 
@@ -598,7 +598,7 @@ npm test -- --runInBand -- src/app/api/auth src/lib/server
 
 ### T-13 — P1：避免 OAuth code/state 进入访问日志
 
-- 状态：已阻塞
+- 状态：已完成
 - 优先级：P1
 - 粗粒度工作量：M
 - 前置依赖：无
@@ -638,7 +638,9 @@ OAuth callback 日志不记录 query string，日志权限和保留期符合 ses
 - 修改：Nginx 新增 `feynman_no_query` 日志格式，使用 `$request_method $uri $server_protocol`，保留 status、耗时和 `$request_id`，HTTP/HTTPS access log 均切换到该格式，避免 `$request` 写入 OAuth query。
 - 测试：部署安全测试新增静态断言，禁止 `combined` 和 `$request` 日志格式。
 - 验证：`npm test -- --runInBand src/lib/__tests__/deploymentSecurity.test.ts`、`npm run lint -- --quiet` 通过。
-- 阻塞：当前开发机没有 `nginx`/`/usr/sbin/nginx`，无法完成真实 `nginx -t` 和 staging callback 日志探针；2026-10-05 线上旧配置仍返回带旧 header 的响应，待部署主机验证后才能标记已完成。
+- 部署验收（2026-10-05）：远程 `/usr/sbin/nginx -t` 通过；对线上 `/api/auth/tokendance/callback?code=REDACTION_TEST_CODE&state=REDACTION_TEST_STATE` 发起探针后，`/var/log/nginx/reader.deline.top.access.log` 新记录为 `GET /api/auth/tokendance/callback`，不含 `code=`、`state=` 或其他 query；日志仍保留 method、URI、status、耗时和 request id。
+- 验证：远程 `nginx -T` 显示 `log_format feynman_no_query` 使用 `$uri`，reader HTTP/HTTPS server 均使用该格式；`stat` 显示访问/错误日志为 `640 www-data:adm`，未引入新的宽松日志路径。
+- 结果：线上 callback 日志探针和 Nginx 配置验收通过，任务标记为已完成。
 
 ---
 
@@ -973,7 +975,7 @@ curl -sS -D - -o /dev/null https://reader.deline.top/_next/static/chunks/does-no
 
 ### T-22 — P3：收紧 CSP，去除不必要的 `unsafe-inline`
 
-- 状态：已阻塞
+- 状态：已完成
 - 优先级：P3
 - 粗粒度工作量：L
 - 前置依赖：无
@@ -1015,9 +1017,10 @@ curl -sS -D - -o /dev/null https://reader.deline.top/_next/static/chunks/does-no
 - 修改（追加）：发现 Nginx 静态 `script-src 'self'` 与 Next nonce CSP 会形成两条并行策略，部署后会拦截带 nonce 的内联 hydration 脚本；移除 `00-feynman-security-headers.conf` 的静态 CSP map/header，保留 `deploy.sh` 对公网应用 CSP header 的检查，使 nonce CSP 只有一个来源。提交 `dc699be T-22: avoid conflicting static CSP header`。
 - 验证：`src/__tests__/proxy.test.ts` 验证每次请求 nonce 不同、脚本策略无 `unsafe-inline`、样式例外明确，且 `unsafe-eval` 仅在 development 存在；`npm test -- --runInBand src/__tests__/proxy.test.ts` 2 tests 通过；`npx tsc --noEmit` 和 `NODE_ENV=production npm run build` 通过。真实生产 Next 进程的浏览器探针覆盖 `/`、`/login`、`/privacy`、`/admin`、`/account`：所有响应的 `script-src` 均含 nonce 和 `strict-dynamic`，不含 `unsafe-eval` 或脚本 `unsafe-inline`，页面级 CSP violation/pageerror 为 0，脚本 nonce 已注入；未登录 API 的 401 和受保护 `/admin` 的 404 为预期响应。`curl` 本地生产响应也返回 nonce CSP。
 - 验证：部署安全测试与 proxy 测试共 15 tests 通过，`npx tsc --noEmit` 通过。最终全量回归 `npm test -- --runInBand` 为 98 suites / 844 tests，最终 lint 为 0 errors / 100 existing warnings，`npm audit --omit=dev --audit-level=high` 和 `npm run check:bundle` 均通过，`git diff --check` 通过。
-- 阻塞验证：本机真实浏览器验证已经完成，但无法连接 staging/部署主机，不能完成线上 Nginx header、staging 控制台和 CSP report 验收；因此不将本任务标记为已完成。部署后必须执行计划中的 staging 控制台/CSP report 验证。
-- 线上复核（2026-10-05）：`curl https://reader.deline.top/` 仍返回 `script-src 'self' 'unsafe-inline'` 和 `X-Powered-By: Next.js`，证明新 proxy/CSP 尚未部署；任务保持阻塞。
-- 环境更新（2026-10-05）：本机系统 Chrome 已可通过 `PLAYWRIGHT_USE_SYSTEM_CHROME=1` 启动；但仍没有部署主机和 staging，线上响应继续是旧版本。项目 Chromium E2E 的独立失败为测试断言精确寻找“书架”，当前页面实际可访问名为“打开书架”，该问题不由本任务引入，也不改变 CSP 验收结论。
+- 部署验收（2026-10-05）：线上首页、`/login`、`/privacy`、`/account` 的响应均含唯一 nonce 的 `script-src 'self' 'nonce-…' 'strict-dynamic'`，不含脚本 `unsafe-inline` 或 `unsafe-eval`；不再返回 `X-Powered-By`。`/admin` 按当前未授权状态返回 404，符合现有路由行为。
+- 浏览器验证：使用系统 Chrome 逐页打开上述线上路由，HTTP 状态为 200（`/admin` 为预期 404），页面 `pageerror` 为 0，CSP violation/拒绝执行消息为 0；仅出现未登录 API 的预期 401。健康接口也返回同一动态 CSP，静态资源加载成功。
+- Nginx 验证：远程 `nginx -t` 通过；`00-feynman-security-headers.conf` 不再添加第二条静态 CSP，避免与 Next nonce 策略交集阻断 hydration；线上响应只保留应用生成的 CSP。
+- 结果：生产 header、真实浏览器和 Nginx 配置验收通过，任务标记为已完成。项目 Chromium E2E 中“书架”与“打开书架”的独立 locator 失配仍按范围外问题记录，不影响本任务验收。
 
 ---
 
@@ -1384,26 +1387,24 @@ npm audit --omit=dev --audit-level=high
 
 ## 当前执行复核（2026-10-05）
 
-代码侧已完成并独立提交的任务：T-01、T-02、T-05、T-06、T-07、T-08、T-09、T-10、T-11、T-12、T-14、T-15、T-16、T-17、T-18、T-20、T-21、T-23、T-25。当前本地验收证据为：`npm test -- --runInBand` 98 suites / 844 tests 通过；`npx tsc --noEmit` 通过；`npm run lint -- --no-cache` 0 errors / 100 warnings；`NODE_ENV=production npm run build` 通过；`npm audit --omit=dev --audit-level=high` 通过；`npm run check:bundle` 通过；`git diff --check` 通过。
+代码侧已完成并独立提交的任务：T-01、T-02、T-03、T-05、T-06、T-07、T-08、T-09、T-10、T-11、T-12、T-13、T-14、T-15、T-16、T-17、T-18、T-20、T-21、T-22、T-23、T-25。当前本地验收证据为：`npm test -- --runInBand` 98 suites / 844 tests 通过；`npx tsc --noEmit` 通过；`npm run lint -- --no-cache` 0 errors / 100 warnings；`NODE_ENV=production npm run build` 通过；`npm audit --omit=dev --audit-level=high` 通过；`npm run check:bundle` 通过；`git diff --check` 通过。
 
-仍为“已阻塞”的任务：T-03、T-13、T-22。阻塞原因是部署主机上的 Nginx 语法/日志探针、staging 认证回调探针和线上部署后的 header/浏览器验收尚未完成；本机没有 Nginx executable，且未取得发布授权。2026-10-05 对线上旧部署的探针仍看到 HTTP 200、旧 CSP 和 `X-Powered-By: Next.js`，因此不能把线上旧结果当作修复通过。本机系统 Chrome 已补足本地浏览器验证，但不能替代 staging/线上证据。
+生产侧已完成一次授权发布：使用 `/Users/wilson/Downloads/secret.pem` 作为 SSH 身份文件执行远程 `deploy.sh`，发布版本为 `20261005070635-v0.4.6-0b483382428a`，源码提交为 `0b483382428a53c4cad0fd80a29fcae8fde7ea1d`。远程 `/usr/sbin/nginx -t` 通过，PM2 `feynman-reader` online；HTTP 业务请求返回 308 到 HTTPS，HTTPS 首页和健康接口返回 200；旧入口返回 410；新静态 chunk 返回 200。OAuth callback 带假 `code/state` 探针后，访问日志只记录无 query 的 `$uri`。系统 Chrome 线上浏览器探针覆盖 `/`、`/login`、`/privacy`、`/account` 和预期未授权的 `/admin`，无 pageerror 或 CSP violation。
 
 仍为“待办/待确认”的任务：T-04 依赖 C-01 的 `www` 域名策略；T-19 依赖 C-02 的 ACME challenge 类型；T-24 依赖 C-03 的密码账号生命周期方案。它们不阻塞已完成的独立代码任务，也不能在决定前擅自实现。
 
 ## 最终逐项复核（2026-10-05）
 
-**已解决**：T-01、T-02、T-05、T-06、T-07、T-08、T-09、T-10、T-11、T-12、T-14、T-15、T-16、T-17、T-18、T-20、T-21、T-23、T-25。每项均有独立 T 编号提交、任务级回归测试和记录；统一证据为全量 Jest 98 suites / 844 tests、TypeScript 通过、生产构建通过、lint 0 errors / 100 warnings、生产依赖 audit 0 vulnerabilities、bundle 检查通过、`git diff --check` 通过。高风险 T-05 的并发冲突测试、T-01 的账号切换测试和 T-21 的入口 bundle 约束均有独立测试记录。
+**已解决**：T-01、T-02、T-03、T-05、T-06、T-07、T-08、T-09、T-10、T-11、T-12、T-13、T-14、T-15、T-16、T-17、T-18、T-20、T-21、T-22、T-23、T-25。每项均有独立 T 编号提交、任务级回归测试和记录；统一证据为全量 Jest 98 suites / 844 tests、TypeScript 通过、生产构建通过、lint 0 errors / 100 warnings、生产依赖 audit 0 vulnerabilities、bundle 检查通过、`git diff --check` 通过。高风险 T-05 的并发冲突测试、T-01 的账号切换测试和 T-21 的入口 bundle 约束均有独立测试记录；T-03、T-13、T-22 另有远程部署和线上验收证据。
 
-**部分解决**：T-03、T-13、T-22 的代码/配置修改及本地静态验证已完成，但它们的生产验收依赖部署主机或线上环境，不能按完整验收关闭。T-22 额外完成了开发 CSP 兼容和 Nginx/Next 双 CSP 冲突修复；本地生产浏览器探针覆盖 5 个路由且无页面 CSP violation/pageerror。
+**已解决**：T-03、T-13、T-22 的代码/配置修改、远程 Nginx 验证、线上响应和浏览器验收均已完成。T-22 额外完成了开发 CSP 兼容和 Nginx/Next 双 CSP 冲突修复；线上浏览器探针覆盖 5 个路由且无页面 CSP violation/pageerror。
 
 **未解决**：没有仍可在当前工作区安全执行、却被遗漏的任务。T-04、T-19、T-24 不是遗漏，而是分别等待 C-01、C-02、C-03 的明确决策。
 
-**已阻塞**：
-
-- T-03：本机没有 Nginx executable，无法运行 `/usr/sbin/nginx -t`；线上 `curl http://reader.deline.top/` 仍是 200，未部署 308 跳转。
-- T-13：无法在 staging/部署主机读取 OAuth callback 日志并证明 query 未落盘；线上仍是旧部署。
-- T-22：无法在 staging/线上完成 Nginx header 合并、全路由浏览器控制台和 CSP report 验收；线上仍返回旧 `unsafe-inline` CSP 和 `X-Powered-By`。
+**已阻塞**：无。T-03、T-13、T-22 的原生产环境阻塞已在授权发布后解除并完成逐项验收。
 
 **待确认**：C-01 决定 `www` canonical 策略后才能执行 T-04；C-02 确认 HTTP-01/DNS-01 后才能执行 T-19；C-03 选择密码账号生命周期后才能执行 T-24。
 
 **新发现问题**：真实 Chromium 已能运行，但现有 E2E 套件有独立的测试契约失配：`e2e/app.spec.ts:22` 精确查找 accessible name 为“书架”的按钮，而当前页面实际名称为“打开书架”；单测/生产浏览器 CSP 探针不受影响。复现命令为 `PLAYWRIGHT_USE_SYSTEM_CHROME=1 npx playwright test e2e/app.spec.ts -g '应该正常加载首页' --project=chromium --workers=1 --timeout=20000`，失败为 locator not found。该问题未在本轮修复，避免扩大范围。
+
+**部署观测**：本次 `deploy.sh` 输出中曾出现一次应用刚启动时对 `127.0.0.1:8080` 的连接拒绝；脚本随后完成并通过本机/公网健康检查，PM2 当前为 online，未形成可复现故障，暂不新增范围外任务。
