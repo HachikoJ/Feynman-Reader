@@ -16,6 +16,7 @@ import {
   fetchReadwiseBooks,
   fetchZoteroBookCandidates,
   getPlatformCapability,
+  importedHighlightKey,
   parseHighlightExportCandidates,
   toImportedNoteRecords
 } from '@/lib/importAdapters'
@@ -312,11 +313,23 @@ export default function HighlightImportDialog({ lang, targetBookId, onImported, 
         book = await reloadBookFromPersistence(book.id)
         if (!book) throw new Error('BOOK_NOT_FOUND_AFTER_RELOAD')
       }
-      const existing = new Set((book?.noteRecords || []).map(record => normalizeKey(record.quote)).filter(Boolean))
+      const existing = new Set((book?.noteRecords || [])
+        .filter(record => record.source === 'import')
+        .map(record => {
+          const quote = normalizeKey(record.quote)
+          const content = normalizeKey(record.content)
+          return importedHighlightKey({
+            quote,
+            note: quote && content === quote ? '' : content,
+            chapterTitle: normalizeKey(record.chapterTitle),
+          })
+        }))
       const fresh = pending.filter(highlight => {
-        const key = normalizeKey(highlight.quote)
-        if (!key) return Boolean(normalizeKey(highlight.note))
-        return !existing.has(key)
+        const key = importedHighlightKey(highlight)
+        if (key === '\u0000\u0000') return false
+        if (existing.has(key)) return false
+        existing.add(key)
+        return true
       })
       if (fresh.length === 0) {
         setNotice(lang === 'zh'

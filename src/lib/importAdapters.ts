@@ -963,16 +963,17 @@ export function parseHighlightExportCandidates(text: string, format?: HighlightE
   }]
 }
 
-function highlightKey(highlight: ImportedHighlight): string {
-  return `${(highlight.quote || '').trim().replace(/\s+/g, ' ')}\u0000${(highlight.note || '').trim().replace(/\s+/g, ' ')}`
+export function importedHighlightKey(highlight: Pick<ImportedHighlight, 'quote' | 'note' | 'chapterTitle'>): string {
+  const normalize = (value: string | undefined) => (value || '').normalize('NFKC').trim().replace(/\s+/g, ' ')
+  return `${normalize(highlight.quote)}\u0000${normalize(highlight.note)}\u0000${normalize(highlight.chapterTitle)}`
 }
 
 export function dedupeImportedHighlights(highlights: ImportedHighlight[]): ImportedHighlight[] {
   const seen = new Set<string>()
   const result: ImportedHighlight[] = []
   for (const highlight of highlights) {
-    const key = highlightKey(highlight)
-    if (key === '\u0000') continue
+    const key = importedHighlightKey(highlight)
+    if (key === '\u0000\u0000') continue
     if (seen.has(key)) continue
     seen.add(key)
     result.push(highlight)

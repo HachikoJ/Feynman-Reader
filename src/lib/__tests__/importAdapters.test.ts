@@ -6,6 +6,7 @@ import {
   buildReadwiseBooksUrl,
   buildZoteroAnnotationsUrl,
   dedupeImportedHighlights,
+  importedHighlightKey,
   findMatchingBook,
   fetchReadwiseBooks,
   getPlatformCapability,
@@ -247,6 +248,16 @@ describe('dedupeImportedHighlights', () => {
       { note: '批注' },
       { },
     ])).toEqual([{ quote: 'A  B' }, { note: '批注' }])
+  })
+
+  it('keeps identical notes separate when their chapters differ', () => {
+    expect(importedHighlightKey({ note: '同一批注', chapterTitle: '第一章' }))
+      .not.toBe(importedHighlightKey({ note: '同一批注', chapterTitle: '第二章' }))
+    expect(dedupeImportedHighlights([
+      { note: '同一批注', chapterTitle: '第一章' },
+      { note: '同一批注', chapterTitle: '第二章' },
+      { note: '同一批注', chapterTitle: '第一章' },
+    ])).toHaveLength(2)
   })
 })
 

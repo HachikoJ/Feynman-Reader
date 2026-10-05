@@ -727,7 +727,7 @@ OAuth callback 日志不记录 query string，日志权限和保留期符合 ses
 
 ### T-16 — P2：为无 quote 的高亮导入建立幂等去重
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P2
 - 粗粒度工作量：M
 - 前置依赖：T-05（若最终在服务端增加唯一约束）
@@ -762,6 +762,13 @@ OAuth callback 日志不记录 query string，日志权限和保留期符合 ses
 - `npm test -- --runInBand -- src/components/__tests__/HighlightImportDialog.test.tsx`。
 
 **风险与回滚点**：旧数据可能已有重复项；本任务不自动删除旧数据，只保证新导入幂等，避免扩大范围。
+
+**执行记录（2026-10-05）**
+
+- 修改：新增稳定导入 fingerprint（quote + note + chapter），导入批次内部和已有 `source=import` 记录统一按 fingerprint 去重；quote-only、note-only、quote+note 均覆盖，章节不同的同文案保留。
+- 测试：import adapter 新增章节差异用例；HighlightImportDialog 新增 note-only 重复导入用例。
+- 验证：`npm test -- --runInBand src/lib/__tests__/importAdapters.test.ts src/components/__tests__/HighlightImportDialog.test.tsx`、`npm run lint -- --quiet` 和生产构建通过。
+- 结果：满足本任务验收标准，可标记为已完成。
 
 ---
 

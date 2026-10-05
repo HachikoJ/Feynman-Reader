@@ -142,6 +142,20 @@ describe('HighlightImportDialog book association', () => {
     expect(mockAddBook).not.toHaveBeenCalled()
   })
 
+  it('does not add the same note-only import twice', async () => {
+    const noteBook = { ...existingBook, noteRecords: [{ id: 'old-note', type: 'note' as const, content: '我的批注', source: 'import' as const, createdAt: 1 }] }
+    mockGetBooks.mockReturnValue([noteBook])
+    mockGetBook.mockImplementation(id => id === noteBook.id ? noteBook : undefined)
+    renderDialog()
+    fireEvent.click(screen.getByRole('button', { name: /导入文本/ }))
+    fireEvent.change(screen.getByLabelText('粘贴笔记内容'), { target: { value: '《人类简史》\n\n笔记：我的批注' } })
+    fireEvent.click(screen.getByRole('button', { name: '解析内容' }))
+    fireEvent.click(screen.getByRole('button', { name: '导入 1 条' }))
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('无需重复导入'))
+    expect(mockUpdateBook).not.toHaveBeenCalled()
+  })
+
   it('creates a new bookshelf book with notes when no match exists', async () => {
     const created = { ...existingBook, id: 'new-book', name: '人类简史', status: 'unread' as const }
     mockAddBook.mockReturnValue(created)
