@@ -55,6 +55,13 @@ describe('production security header deployment', () => {
     expect(deployScript).not.toContain('rsync -a --delete')
   })
 
+  it('upgrades every HTTP request except the ACME challenge to HTTPS', () => {
+    const httpServer = productNginx.slice(productNginx.indexOf('server {'), productNginx.indexOf('server {', productNginx.indexOf('server {') + 1))
+    expect(httpServer).toContain('location ^~ /.well-known/acme-challenge/')
+    expect(httpServer).toContain('location / { return 308 https://reader.deline.top$request_uri; }')
+    expect(httpServer).not.toContain('proxy_pass http://127.0.0.1:8080;')
+  })
+
   it('retires old product aliases before they can reach configuration screens', () => {
     expect(productNginx).toContain('location = /reader { return 410; }')
     expect(productNginx).toContain('location ^~ /reader/ { return 410; }')

@@ -153,7 +153,7 @@ NODE_ENV=production npm run build
 
 ### T-03 — P0：强制 HTTP 跳转 HTTPS
 
-- 状态：待办
+- 状态：进行中
 - 优先级：P0 / 发布阻断
 - 粗粒度工作量：S
 - 前置依赖：无
@@ -189,6 +189,13 @@ curl -sS -D - -o /dev/null https://reader.deline.top/
 ```
 
 **风险与回滚点**：低代码风险、发布入口风险。回滚点是 Nginx 配置备份；验证失败时恢复上一份配置并 reload。
+
+**执行记录（2026-10-05）**
+
+- 修改：80 端口只保留 ACME challenge location，其他请求统一返回 `308 https://reader.deline.top$request_uri`；不再从 HTTP 直接代理 Node。
+- 测试：`src/lib/__tests__/deploymentSecurity.test.ts` 新增 HTTP server block 检查，8 tests 通过。
+- 阻塞验证：本机没有 `nginx` executable，`nginx -t` 无法执行；线上/部署主机验证尚未完成。
+- 结果：代码和静态验收通过，真实 Nginx 配置验收待部署环境提供 `nginx -t` 证据后再标记已完成。
 
 ---
 
