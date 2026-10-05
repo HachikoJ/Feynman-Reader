@@ -897,8 +897,33 @@ export default function AccountPage() {
       return;
     }
     const reader = new FileReader();
-    reader.onload = () =>
-      setProfileAvatar(typeof reader.result === "string" ? reader.result : "");
+    reader.onload = () => {
+      if (typeof reader.result !== "string") return;
+      const image = new Image();
+      image.onload = () => {
+        const size = 128;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const context = canvas.getContext("2d");
+        if (!context) {
+          setError("头像缩略图处理失败，请重试。");
+          return;
+        }
+        const scale = Math.max(size / image.width, size / image.height);
+        const width = image.width * scale;
+        const height = image.height * scale;
+        context.drawImage(image, (size - width) / 2, (size - height) / 2, width, height);
+        const thumbnail = canvas.toDataURL("image/webp", 0.82);
+        if (thumbnail.length > 256 * 1024) {
+          setError("头像缩略图过大，请选择更简单的图片。");
+          return;
+        }
+        setProfileAvatar(thumbnail);
+      };
+      image.onerror = () => setError("头像图片无法读取，请重试。");
+      image.src = reader.result;
+    };
     reader.readAsDataURL(file);
   };
   const handleChangePassword = async () => {

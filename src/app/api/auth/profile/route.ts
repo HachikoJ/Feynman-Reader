@@ -19,7 +19,7 @@ function cleanAvatar(value: unknown): string | undefined {
   const avatar = value.trim()
   if (!avatar) return ''
   if (avatar.startsWith('data:image/')) {
-    if (!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(avatar) || avatar.length > 1_500_000) {
+    if (!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(avatar) || avatar.length > 256 * 1024) {
       throw new Error('头像图片格式或大小无效。')
     }
     return avatar
@@ -38,7 +38,7 @@ export async function PATCH(request: Request): Promise<NextResponse> {
   try {
     const userId = await sessionUserId(request)
     if (!userId) return NextResponse.json({ error: '未登录。' }, { status: 401 })
-    const body = await readJsonBody<{ username?: unknown; displayName?: unknown; avatarUrl?: unknown }>(request, 2 * 1024 * 1024)
+    const body = await readJsonBody<{ username?: unknown; displayName?: unknown; avatarUrl?: unknown }>(request, 512 * 1024)
     const store = getPersistence()
     if (body.username === undefined && body.displayName === undefined && body.avatarUrl === undefined) return NextResponse.json({ error: '没有需要更新的资料。' }, { status: 400 })
     const rawUsername = typeof body.username === 'string' ? body.username.trim() : ''

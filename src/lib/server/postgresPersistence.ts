@@ -105,7 +105,11 @@ function profileFromSettings(settings: unknown, canonical?: { displayName?: stri
   const watchaName = typeof profile.watchaNickname === 'string' ? profile.watchaNickname.trim() : ''
   const watchaAvatar = typeof profile.watchaAvatarUrl === 'string' && profile.watchaAvatarUrl.trim() ? profile.watchaAvatarUrl.trim() : null
   const customName = typeof profile.customDisplayName === 'string' && profile.customDisplayName.trim() ? profile.customDisplayName.trim() : null
-  const customAvatar = typeof profile.customAvatarUrl === 'string' && profile.customAvatarUrl.trim() ? profile.customAvatarUrl.trim() : null
+  const candidateAvatar = typeof profile.customAvatarUrl === 'string' ? profile.customAvatarUrl.trim() : ''
+  const customAvatar = candidateAvatar && (
+    /^https:\/\//i.test(candidateAvatar) && candidateAvatar.length <= 2048
+      || /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(candidateAvatar) && candidateAvatar.length <= 256 * 1024
+  ) ? candidateAvatar : null
   return {
     displayName: canonical?.displayName?.trim() || customName || watchaName || '观猹用户',
     avatarUrl: canonical?.avatarUrl?.trim() || customAvatar || watchaAvatar,

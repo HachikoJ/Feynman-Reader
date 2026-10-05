@@ -857,7 +857,7 @@ curl -sS -D - -o /dev/null https://reader.deline.top/_next/static/chunks/does-no
 
 ### T-20 — P2：限制并外置头像数据
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P2
 - 粗粒度工作量：M
 - 前置依赖：无
@@ -893,6 +893,13 @@ curl -sS -D - -o /dev/null https://reader.deline.top/_next/static/chunks/does-no
 - `npm test -- --runInBand -- src/app/api/auth/profile`。
 
 **风险与回滚点**：涉及已存头像迁移。先支持读取旧格式并限制新增，再做可回滚迁移；不在本任务中删除旧数据。
+
+**执行记录（2026-10-05）**
+
+- 修改：浏览器上传先裁切为 128×128 WebP 缩略图；profile route 将 JSON body 限制为 512 KB、data URL 限制为 256 KB，仅接受 PNG/JPEG/WebP 或 HTTPS URL；PostgreSQL profile mapping 对旧头像也执行同一响应长度和格式上限，避免 `/api/auth/me/` 返回无界 base64。
+- 测试：新增 profile route 测试，覆盖超限 data URL 在写入前返回 400 和受控 HTTPS URL 保存。
+- 验证：`npm test -- --runInBand src/app/api/auth/profile/__tests__/route.test.ts src/lib/server/__tests__/userProfile.test.ts`、`npm run lint -- --quiet` 和生产构建通过。
+- 结果：满足本任务验收标准，可标记为已完成；旧超限头像不删除，只在读取时忽略，后续可独立迁移。
 
 ---
 
