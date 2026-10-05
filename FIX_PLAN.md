@@ -247,7 +247,7 @@ curl -sS -D - -o /dev/null https://reader.deline.top/
 
 - 修改：云端详情写入携带 `expectedUpdatedAt` 与 `baseBook`；Postgres 在行锁内执行 CAS，基线过期时只合并互不重叠的顶层字段，重叠字段抛出 `BookWriteConflictError`，API 返回 409。批量 `saveBooks` 改为逐书走版本化接口，辅助快照不再携带整本书；IndexedDB 路径保持原有 expected-version 写入。
 - 测试：`bookPersistence.test.ts` 模拟两个固定版本客户端，验证不同字段最终同时保留、同字段返回冲突、旧版本不改变数据和更新时间；`store-cloud.test.ts` 验证批量写入不再发送整本书快照；书籍 API 测试验证版本基线传递；相关测试共 40 tests 通过。
-- 验证：任务完成后的全量回归 `npm test -- --runInBand` 为 98 suites / 843 tests 通过；`npx tsc --noEmit` 通过；最终 `npm run lint -- --no-cache` 为 0 errors / 100 existing warnings；`NODE_ENV=production npm run build` 通过；`npm audit --omit=dev --audit-level=high` 通过；`git diff --check` 通过。
+- 验证：任务完成后的全量回归 `npm test -- --runInBand` 为 98 suites / 844 tests 通过；`npx tsc --noEmit` 通过；最终 `npm run lint -- --no-cache` 为 0 errors / 100 existing warnings；`NODE_ENV=production npm run build` 通过；`npm audit --omit=dev --audit-level=high` 通过；`git diff --check` 通过。
 - 结果：满足本任务验收标准，可标记为已完成。真实双浏览器/线上数据库演练仍属于部署环境验证，不影响本地代码验收。
 
 ---
@@ -966,7 +966,7 @@ curl -sS -D - -o /dev/null https://reader.deline.top/_next/static/chunks/does-no
 
 - 修改：`openai` 改为在创建客户端时动态加载；`InteractivePhase`/`ReadingView` 仅保留类型导入；Markdown Word/Excel 导出拆为 `markdownExportHeavy.ts`，公共入口只在用户点击导出时动态加载 `docx`、`jszip` 和公式导出依赖。新增 `npm run check:bundle`，检查 ReaderWorkspace 初始 manifest 不含 `openai`/`pdfjs`，且轻量导出入口无重依赖静态 import。
 - 构建证据：修改前 ReaderWorkspace manifest 含 `static/chunks/openai-3314243aac34e2ef.js`，`commons` 约 2.3 MB；修改后 manifest 不再列出 OpenAI，`commons` 约 1.9 MB，导出重依赖进入独立异步 chunk `1886.aab08cffab891d6a.js`。
-- 验证：`npm run check:bundle` 通过；`npm test -- --runInBand -- src/lib/__tests__/deepseek.test.ts src/components/__tests__/ReadingView.test.tsx src/components/__tests__/MarkdownRenderer.test.tsx src/lib/__tests__/markdownExport.test.ts`，90 tests 通过；`npx tsc --noEmit`、`npm run lint -- --no-cache`（0 errors / 100 existing warnings）和 `NODE_ENV=production npm run build` 通过。最终全量回归为 98 suites / 843 tests 通过。
+- 验证：`npm run check:bundle` 通过；`npm test -- --runInBand -- src/lib/__tests__/deepseek.test.ts src/components/__tests__/ReadingView.test.tsx src/components/__tests__/MarkdownRenderer.test.tsx src/lib/__tests__/markdownExport.test.ts`，90 tests 通过；`npx tsc --noEmit`、`npm run lint -- --no-cache`（0 errors / 100 existing warnings）和 `NODE_ENV=production npm run build` 通过。最终全量回归为 98 suites / 844 tests 通过。
 - 结果：满足本任务验收标准，可标记为已完成。真实浏览器 Network 检查仍需在具备 Playwright 浏览器运行时的环境执行。
 
 ---
@@ -1012,8 +1012,9 @@ curl -sS -D - -o /dev/null https://reader.deline.top/_next/static/chunks/does-no
 
 - 修改：新增 `src/proxy.ts`，为每个动态请求生成 nonce，并把同一 nonce 传给 Next.js 请求渲染和响应 CSP；`src/app/layout.tsx` 使用该 nonce；Nginx `script-src` 已移除 `unsafe-inline`，`style-src 'unsafe-inline'` 作为当前必要的最小样式例外保留。
 - 修改（追加）：发现开发服务器的 Webpack eval source map 会被严格 CSP 阻止，导致 E2E 页面停在“正在读取本地书架”；在 `src/proxy.ts` 仅对 `NODE_ENV=development` 增加 `'unsafe-eval'`，生产策略不变，并补充开发/生产分支单测。提交 `048adb1 T-22: allow development webpack eval only`。
+- 修改（追加）：发现 Nginx 静态 `script-src 'self'` 与 Next nonce CSP 会形成两条并行策略，部署后会拦截带 nonce 的内联 hydration 脚本；移除 `00-feynman-security-headers.conf` 的静态 CSP map/header，保留 `deploy.sh` 对公网应用 CSP header 的检查，使 nonce CSP 只有一个来源。提交 `dc699be T-22: avoid conflicting static CSP header`。
 - 验证：`src/__tests__/proxy.test.ts` 验证每次请求 nonce 不同、脚本策略无 `unsafe-inline`、样式例外明确，且 `unsafe-eval` 仅在 development 存在；`npm test -- --runInBand src/__tests__/proxy.test.ts` 2 tests 通过；`npx tsc --noEmit` 和 `NODE_ENV=production npm run build` 通过。真实生产 Next 进程的浏览器探针覆盖 `/`、`/login`、`/privacy`、`/admin`、`/account`：所有响应的 `script-src` 均含 nonce 和 `strict-dynamic`，不含 `unsafe-eval` 或脚本 `unsafe-inline`，页面级 CSP violation/pageerror 为 0，脚本 nonce 已注入；未登录 API 的 401 和受保护 `/admin` 的 404 为预期响应。`curl` 本地生产响应也返回 nonce CSP。
-- 验证：最终全量回归 `npm test -- --runInBand` 为 98 suites / 843 tests，最终 lint 为 0 errors / 100 existing warnings，`npm audit --omit=dev --audit-level=high` 和 `npm run check:bundle` 均通过，`git diff --check` 通过。
+- 验证：部署安全测试与 proxy 测试共 15 tests 通过，`npx tsc --noEmit` 通过。最终全量回归 `npm test -- --runInBand` 为 98 suites / 844 tests，最终 lint 为 0 errors / 100 existing warnings，`npm audit --omit=dev --audit-level=high` 和 `npm run check:bundle` 均通过，`git diff --check` 通过。
 - 阻塞验证：本机真实浏览器验证已经完成，但无法连接 staging/部署主机，不能完成线上 Nginx header、staging 控制台和 CSP report 验收；因此不将本任务标记为已完成。部署后必须执行计划中的 staging 控制台/CSP report 验证。
 - 线上复核（2026-10-05）：`curl https://reader.deline.top/` 仍返回 `script-src 'self' 'unsafe-inline'` 和 `X-Powered-By: Next.js`，证明新 proxy/CSP 尚未部署；任务保持阻塞。
 - 环境更新（2026-10-05）：本机系统 Chrome 已可通过 `PLAYWRIGHT_USE_SYSTEM_CHROME=1` 启动；但仍没有部署主机和 staging，线上响应继续是旧版本。项目 Chromium E2E 的独立失败为测试断言精确寻找“书架”，当前页面实际可访问名为“打开书架”，该问题不由本任务引入，也不改变 CSP 验收结论。
@@ -1383,8 +1384,26 @@ npm audit --omit=dev --audit-level=high
 
 ## 当前执行复核（2026-10-05）
 
-代码侧已完成并独立提交的任务：T-01、T-02、T-05、T-06、T-07、T-08、T-09、T-10、T-11、T-12、T-14、T-15、T-16、T-17、T-18、T-20、T-21、T-23、T-25。当前本地验收证据为：`npm test -- --runInBand` 98 suites / 843 tests 通过；`npx tsc --noEmit` 通过；`npm run lint -- --no-cache` 0 errors / 100 warnings；`NODE_ENV=production npm run build` 通过；`npm audit --omit=dev --audit-level=high` 通过；`npm run check:bundle` 通过；`git diff --check` 通过。
+代码侧已完成并独立提交的任务：T-01、T-02、T-05、T-06、T-07、T-08、T-09、T-10、T-11、T-12、T-14、T-15、T-16、T-17、T-18、T-20、T-21、T-23、T-25。当前本地验收证据为：`npm test -- --runInBand` 98 suites / 844 tests 通过；`npx tsc --noEmit` 通过；`npm run lint -- --no-cache` 0 errors / 100 warnings；`NODE_ENV=production npm run build` 通过；`npm audit --omit=dev --audit-level=high` 通过；`npm run check:bundle` 通过；`git diff --check` 通过。
 
 仍为“已阻塞”的任务：T-03、T-13、T-22。阻塞原因是部署主机上的 Nginx 语法/日志探针、staging 认证回调探针和线上部署后的 header/浏览器验收尚未完成；本机没有 Nginx executable，且未取得发布授权。2026-10-05 对线上旧部署的探针仍看到 HTTP 200、旧 CSP 和 `X-Powered-By: Next.js`，因此不能把线上旧结果当作修复通过。本机系统 Chrome 已补足本地浏览器验证，但不能替代 staging/线上证据。
 
 仍为“待办/待确认”的任务：T-04 依赖 C-01 的 `www` 域名策略；T-19 依赖 C-02 的 ACME challenge 类型；T-24 依赖 C-03 的密码账号生命周期方案。它们不阻塞已完成的独立代码任务，也不能在决定前擅自实现。
+
+## 最终逐项复核（2026-10-05）
+
+**已解决**：T-01、T-02、T-05、T-06、T-07、T-08、T-09、T-10、T-11、T-12、T-14、T-15、T-16、T-17、T-18、T-20、T-21、T-23、T-25。每项均有独立 T 编号提交、任务级回归测试和记录；统一证据为全量 Jest 98 suites / 844 tests、TypeScript 通过、生产构建通过、lint 0 errors / 100 warnings、生产依赖 audit 0 vulnerabilities、bundle 检查通过、`git diff --check` 通过。高风险 T-05 的并发冲突测试、T-01 的账号切换测试和 T-21 的入口 bundle 约束均有独立测试记录。
+
+**部分解决**：T-03、T-13、T-22 的代码/配置修改及本地静态验证已完成，但它们的生产验收依赖部署主机或线上环境，不能按完整验收关闭。T-22 额外完成了开发 CSP 兼容和 Nginx/Next 双 CSP 冲突修复；本地生产浏览器探针覆盖 5 个路由且无页面 CSP violation/pageerror。
+
+**未解决**：没有仍可在当前工作区安全执行、却被遗漏的任务。T-04、T-19、T-24 不是遗漏，而是分别等待 C-01、C-02、C-03 的明确决策。
+
+**已阻塞**：
+
+- T-03：本机没有 Nginx executable，无法运行 `/usr/sbin/nginx -t`；线上 `curl http://reader.deline.top/` 仍是 200，未部署 308 跳转。
+- T-13：无法在 staging/部署主机读取 OAuth callback 日志并证明 query 未落盘；线上仍是旧部署。
+- T-22：无法在 staging/线上完成 Nginx header 合并、全路由浏览器控制台和 CSP report 验收；线上仍返回旧 `unsafe-inline` CSP 和 `X-Powered-By`。
+
+**待确认**：C-01 决定 `www` canonical 策略后才能执行 T-04；C-02 确认 HTTP-01/DNS-01 后才能执行 T-19；C-03 选择密码账号生命周期后才能执行 T-24。
+
+**新发现问题**：真实 Chromium 已能运行，但现有 E2E 套件有独立的测试契约失配：`e2e/app.spec.ts:22` 精确查找 accessible name 为“书架”的按钮，而当前页面实际名称为“打开书架”；单测/生产浏览器 CSP 探针不受影响。复现命令为 `PLAYWRIGHT_USE_SYSTEM_CHROME=1 npx playwright test e2e/app.spec.ts -g '应该正常加载首页' --project=chromium --workers=1 --timeout=20000`，失败为 locator not found。该问题未在本轮修复，避免扩大范围。
