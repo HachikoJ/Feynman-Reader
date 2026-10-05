@@ -102,6 +102,35 @@ describe('cloud book summary write protection', () => {
     expect(args.slice(0, 2)).toEqual(['user-1', fullBook.id])
   })
 
+  it('merges disjoint edits from the same client version and rejects overlapping edits', async () => {
+    const state = { data: fullBook, updatedAt: fullBook.updatedAt }
+    query.mockImplementation(async (sql: string, args: unknown[] = []) => {
+      if (sql === 'begin' || sql === 'commit' || sql === 'rollback') return { rows: [], rowCount: 1 }
+      if (sql.includes('for update')) return {
+        rows: [{ data: state.data, name: state.data.name, author: null, status: state.data.status,
+          current_phase: state.data.currentPhase, best_score: state.data.bestScore,
+          created_at: new Date(state.data.createdAt), updated_at: new Date(state.updatedAt) }], rowCount: 1,
+      }
+      if (sql.startsWith('update public.user_books')) {
+        state.data = JSON.parse(String(args[7]))
+        state.updatedAt = Number(args[8])
+        return { rows: [], rowCount: 1 }
+      }
+      return { rows: [], rowCount: 1 }
+    })
+    const base = { ...fullBook, responses: { background: 'Saved analysis' }, practiceRecords: [] }
+    const first = { ...base, responses: { background: 'Edited by A' }, updatedAt: 3 }
+    const second = { ...base, practiceRecords: [{ id: 'practice-1' }], updatedAt: 3 }
+    await store.saveBook('user-1', first, { expectedUpdatedAt: 2, baseBook: base })
+    await store.saveBook('user-1', second, { expectedUpdatedAt: 2, baseBook: base })
+    expect(state.data.responses).toEqual(first.responses)
+    expect(state.data.practiceRecords).toEqual(second.practiceRecords)
+    const conflicting = { ...base, responses: { background: 'Edited by C' }, updatedAt: 3 }
+    await expect(store.saveBook('user-1', conflicting, { expectedUpdatedAt: 2, baseBook: base })).rejects.toBeInstanceOf(BookWriteConflictError)
+    expect(state.data.responses).toEqual(first.responses)
+    expect(state.updatedAt).toBe(4)
+  })
+
   it('reads detail JSON without treating a legacy persisted summary marker as authoritative', async () => {
     query.mockResolvedValueOnce({ rows: [{ data: fullBook }] })
     expect(await store.getBook('user-1', fullBook.id)).toEqual(fullBook)

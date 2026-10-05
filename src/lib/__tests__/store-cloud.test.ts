@@ -8,7 +8,7 @@ import {
   reloadBookOrganizationFromPersistence, getBookLists, getBookRelations,
   updateBookList, deleteBookList, deleteBookRelation, setBookListMembership,
   addAIUsageRecord, type Book,
-  downloadDataBackup,
+  downloadDataBackup, saveBooks,
 } from '../store'
 
 const book = (id: string): Book => ({
@@ -88,6 +88,19 @@ describe('cloud persistence round trips', () => {
     expect(getBook('book-1')).toMatchObject({ cover: '', author: '', description: '', tags: [], responses: book('book-1').responses })
     expect(remote.books[0]).toMatchObject({ cover: '', author: '', description: '', tags: [] })
     expect(requests.some(request => request.url.includes('/import/'))).toBe(false)
+  })
+
+  it('persists bulk book replacements through versioned book writes, never a whole-book snapshot', async () => {
+    const replacement = { ...book('book-1'), responses: { background: 'bulk replacement' }, updatedAt: 3 }
+    saveBooks([replacement])
+    await flushPendingStoreWrites()
+    const bookRequest = requests.find(request => request.url === '/api/account/books/' && request.method === 'PUT')
+    expect(bookRequest?.body?.book).toMatchObject({ id: 'book-1', responses: replacement.responses })
+    expect(bookRequest?.body?.expectedUpdatedAt).toBe(2)
+    expect((bookRequest?.body?.baseBook as Book).updatedAt).toBe(2)
+    const snapshots = requests.filter(request => request.url.includes('/import/'))
+    expect(snapshots).toHaveLength(1)
+    expect(snapshots[0]?.body?.books).toEqual([])
   })
 
   it('preserves omitted metadata and makes timestamps advance even when the local clock is behind', async () => {

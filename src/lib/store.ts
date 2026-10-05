@@ -393,7 +393,7 @@ async function toCloudPersistenceError(response: Response, fallback: string): Pr
   return error
 }
 
-function enqueueCloudSnapshot(): void {
+function enqueueCloudSnapshot(options: { books?: Book[] } = {}): void {
   // Collapse rapid mutations into one request carrying the newest state.
   if (cloudSnapshotQueued) {
     cloudSnapshotPending = true
@@ -405,7 +405,10 @@ function enqueueCloudSnapshot(): void {
       version: DATA_VERSION,
       exportDate: Date.now(),
       settings: { ...cloneForStorage(settingsCache), apiKey: '' },
-      books: cloneForStorage(booksCache.filter(book => !book.isSample && book.id !== 'sample-the-kite-runner')),
+      // Book mutations use the versioned single-book endpoint. Keeping books
+      // out of auxiliary snapshots prevents an older settings/usage write
+      // from silently replacing a newer learning record.
+      books: cloneForStorage((options.books || []).filter(book => !book.isSample && book.id !== 'sample-the-kite-runner')),
       aiUsageRecords: cloneForStorage(aiUsageCache),
       bookLists: cloneForStorage(bookListsCache),
       bookRelations: cloneForStorage(bookRelationsCache),
@@ -495,14 +498,20 @@ function queueCloudBookDeletion(id: string): void {
   })
 }
 
-function queueCloudBookUpsert(book: Book): void {
+function queueCloudBookUpsert(book: Book, options?: { expectedUpdatedAt?: number; baseBook?: Book }): void {
   const payload = cloneForStorage(book)
   cloudWriteQueue = cloudWriteQueue.then(async () => {
     const response = await fetchWithRetry('/api/account/books/', {
       method: 'PUT',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ book: payload }),
+      body: JSON.stringify({
+        book: payload,
+        ...(options?.expectedUpdatedAt !== undefined ? {
+          expectedUpdatedAt: options.expectedUpdatedAt,
+          baseBook: cloneForStorage(options.baseBook),
+        } : {}),
+      }),
     })
     if (!response.ok) throw await toCloudPersistenceError(response, '书籍保存失败。')
     clearPersistenceErrors(`cloud-book:${book.id}`)
@@ -1088,9 +1097,14 @@ export function replaceAIUsageRecords(records: AIUsageRecord[]): void {
 }
 
 export function saveBooks(books: Book[]): void {
+  const previousBooks = new Map(booksCache.map(book => [book.id, book]))
   setBooksCache(books.map(normalizeBookLearningState))
   const snapshot = cloneForStorage(booksCache)
   if (cloudMode) {
+    for (const book of snapshot.filter(book => !book.isSample && book.id !== SAMPLE_BOOK_ID)) {
+      const previous = previousBooks.get(book.id)
+      queueCloudBookUpsert(book, previous ? { expectedUpdatedAt: previous.updatedAt, baseBook: previous } : undefined)
+    }
     queueCloudSnapshot()
     return
   }
@@ -1122,7 +1136,7 @@ function persistBook(book: Book): void {
     })
 }
 
-function persistExistingBook(book: Book, expectedUpdatedAt: number, metadataOnly = false): void {
+function persistExistingBook(book: Book, expectedUpdatedAt: number, metadataOnly = false, baseBook?: Book): void {
   const snapshot = cloneForStorage(book)
   if (cloudMode) {
     if (metadataOnly) {
@@ -1130,8 +1144,8 @@ function persistExistingBook(book: Book, expectedUpdatedAt: number, metadataOnly
       queueCloudBookUpsert({
         id, name, author, cover, description, tags, status, currentPhase, bestScore, createdAt, updatedAt,
         _summaryOnly: true, responses: {}, noteRecords: [], practiceRecords: [], qaPracticeRecords: [],
-      })
-    } else queueCloudBookUpsert(snapshot)
+      }, { expectedUpdatedAt, baseBook })
+    } else queueCloudBookUpsert(snapshot, { expectedUpdatedAt, baseBook })
     return
   }
   booksWriteQueue = booksWriteQueue
@@ -1281,7 +1295,7 @@ export function updateBook(id: string, updates: Partial<Book>): void {
   setBooksCache(booksCache.map(book => book.id === id ? updatedBook : book))
   persistExistingBook(updatedBook, existingBook.updatedAt, Object.keys(updates).every(key =>
     ['name', 'author', 'cover', 'description', 'tags'].includes(key)
-  ))
+  ), existingBook)
   logger.debug('🔄 updateBook 完成，新状态:', updatedBook.status)
 }
 
@@ -1440,7 +1454,7 @@ function replaceBookInCache(book: Book): void {
   if (existingBook._summaryOnly) throw new Error('书籍详情尚未读取，请重新打开书籍后重试。')
   const normalizedBook = normalizeBookLearningState({ ...book, updatedAt: Math.max(book.updatedAt, existingBook.updatedAt + 1) })
   setBooksCache(booksCache.map(existing => existing.id === book.id ? normalizedBook : existing))
-  persistExistingBook(normalizedBook, existingBook.updatedAt)
+  persistExistingBook(normalizedBook, existingBook.updatedAt, false, existingBook)
 }
 
 

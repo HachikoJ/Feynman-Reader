@@ -27,7 +27,7 @@ export async function PUT(request: Request): Promise<NextResponse> {
     if (Number(request.headers.get('content-length') || 0) > 20 * 1024 * 1024) {
       return NextResponse.json({ error: '书籍内容超过 20 MB 限制。' }, { status: 413 })
     }
-    const payload = await request.json() as { book?: unknown }
+    const payload = await request.json() as { book?: unknown; expectedUpdatedAt?: unknown; baseBook?: unknown }
     const normalized = normalizeImportData({
       version: 5,
       exportDate: Date.now(),
@@ -48,7 +48,21 @@ export async function PUT(request: Request): Promise<NextResponse> {
     }
     const store = getPersistence()
     if (!store.saveBook) return NextResponse.json({ error: '数据库尚未启用书籍保存。' }, { status: 501 })
-    await store.saveBook(userId, book)
+    const hasVersion = payload.expectedUpdatedAt !== undefined
+    if (hasVersion && !Number.isFinite(Number(payload.expectedUpdatedAt))) {
+      return NextResponse.json({ error: '书籍版本无效。' }, { status: 400 })
+    }
+    if (hasVersion && (!payload.baseBook || typeof payload.baseBook !== 'object' || Array.isArray(payload.baseBook))) {
+      return NextResponse.json({ error: '书籍基线快照无效。' }, { status: 400 })
+    }
+    if (hasVersion) {
+      await store.saveBook(userId, book, {
+        expectedUpdatedAt: Number(payload.expectedUpdatedAt),
+        baseBook: payload.baseBook,
+      })
+    } else {
+      await store.saveBook(userId, book)
+    }
     return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
     if (error instanceof BookWriteConflictError) return NextResponse.json({ error: error.message }, { status: 409, headers: { 'Cache-Control': 'no-store' } })

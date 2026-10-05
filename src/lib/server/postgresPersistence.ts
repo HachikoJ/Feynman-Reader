@@ -20,7 +20,9 @@ import type {
   UserProfile,
   UserBookSummary,
   UserDataSummary,
+  BookWriteOptions,
 } from './persistence'
+import { isDeepStrictEqual } from 'node:util'
 import { normalizeAIUsageRecords, normalizeBookLists, normalizeBookRelations, normalizeImportData } from '@/lib/backupValidation'
 import type { BookList, BookRelation } from '@/lib/bookRelations'
 import { SAMPLE_BOOK_ID } from '@/lib/sampleBook'
@@ -171,6 +173,36 @@ export class BookWriteConflictError extends Error {
     super('书籍已更新或当前不可编辑，请重新读取后再保存。')
     this.name = 'BookWriteConflictError'
   }
+}
+
+type BookSnapshot = Record<string, unknown>
+
+const BOOK_MERGE_FIELDS = [
+  'name', 'author', 'cover', 'description', 'tags', 'documentContent', 'chapters', 'bookmarks',
+  'status', 'currentPhase', 'noteRecords', 'responses', 'practiceRecords', 'qaPracticeRecords',
+  'recommendations', 'readingProgress', 'bestScore', 'analysisTask',
+] as const
+
+function bookSnapshot(value: unknown): BookSnapshot {
+  return value && typeof value === 'object' && !Array.isArray(value) ? { ...(value as BookSnapshot) } : {}
+}
+
+function changedBookFields(base: BookSnapshot, next: BookSnapshot): string[] {
+  return BOOK_MERGE_FIELDS.filter(field => !isDeepStrictEqual(base[field], next[field]))
+}
+
+function mergeConcurrentBook(base: BookSnapshot, incoming: BookSnapshot, current: BookSnapshot): BookSnapshot {
+  const incomingChanges = changedBookFields(base, incoming).filter(field => incoming._summaryOnly !== true || [
+    'name', 'author', 'cover', 'description', 'tags', 'status', 'currentPhase', 'bestScore',
+  ].includes(field))
+  const currentChanges = new Set(changedBookFields(base, current))
+  if (incomingChanges.some(field => currentChanges.has(field))) throw new BookWriteConflictError()
+  const merged = { ...current }
+  for (const field of incomingChanges) {
+    if (Object.prototype.hasOwnProperty.call(incoming, field)) merged[field] = incoming[field]
+    else delete merged[field]
+  }
+  return merged
 }
 
 export class PostgresPersistenceAdapter implements PersistenceAdapter {
@@ -713,7 +745,7 @@ export class PostgresPersistenceAdapter implements PersistenceAdapter {
     )
   }
 
-  async saveBook(userId: string, input: unknown): Promise<void> {
+  async saveBook(userId: string, input: unknown, options?: BookWriteOptions): Promise<void> {
     const book = input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {}
     const id = typeof book.id === 'string' ? book.id : ''
     const name = typeof book.name === 'string' ? book.name.trim() : ''
@@ -721,6 +753,11 @@ export class PostgresPersistenceAdapter implements PersistenceAdapter {
     const createdAt = Number(book.createdAt)
     const updatedAt = Number(book.updatedAt)
     if (!Number.isFinite(createdAt) || !Number.isFinite(updatedAt)) throw new Error('书籍时间格式无效。')
+    if (options?.expectedUpdatedAt !== undefined) {
+      if (!Number.isFinite(options.expectedUpdatedAt)) throw new Error('书籍版本无效。')
+      await this.saveBookAtVersion(userId, book, options)
+      return
+    }
     if (book._summaryOnly === true) {
       // Shelf edits carry empty detail placeholders. Only metadata may be
       // updated from a summary; analysis, notes and practice stay authoritative.
@@ -766,6 +803,66 @@ export class PostgresPersistenceAdapter implements PersistenceAdapter {
       ],
     )
     if (result.rowCount === 0) throw new BookWriteConflictError()
+  }
+
+  private async saveBookAtVersion(userId: string, book: Record<string, unknown>, options: BookWriteOptions): Promise<void> {
+    const base = bookSnapshot(options.baseBook)
+    if (base.id !== book.id || !Number.isFinite(Number(base.updatedAt))) throw new Error('书籍基线快照无效。')
+    const client = await this.pool.connect()
+    try {
+      await client.query('begin')
+      const result = await client.query<{
+        data: unknown
+        name: string
+        author: string | null
+        status: string
+        current_phase: number
+        best_score: number
+        created_at: Date | string
+        updated_at: Date | string
+      }>(`select data, name, author, status, current_phase, best_score, created_at, updated_at
+          from public.user_books where user_id = $1 and book_id = $2 and deleted_at is null for update`, [userId, book.id])
+      const row = result.rows[0]
+      if (!row) throw new BookWriteConflictError()
+      const currentUpdatedAt = new Date(row.updated_at).getTime()
+      if (!Number.isFinite(currentUpdatedAt)) throw new BookWriteConflictError()
+      const current: BookSnapshot = {
+        ...bookSnapshot(row.data), id: book.id, name: row.name, status: row.status,
+        currentPhase: Number(row.current_phase || 0), bestScore: Number(row.best_score || 0),
+        createdAt: new Date(row.created_at).getTime(), updatedAt: currentUpdatedAt,
+        ...(row.author ? { author: row.author } : {}),
+      }
+      let write = bookSnapshot(book)
+      if (currentUpdatedAt !== Number(options.expectedUpdatedAt)) {
+        write = mergeConcurrentBook(base, book, current)
+      } else if (book._summaryOnly === true) {
+        write = { ...current }
+        for (const field of ['name', 'author', 'cover', 'description', 'tags', 'status', 'currentPhase', 'bestScore']) {
+          if (Object.prototype.hasOwnProperty.call(book, field)) write[field] = book[field]
+        }
+      }
+      const nextUpdatedAt = Math.max(Number(write.updatedAt) || 0, currentUpdatedAt + 1)
+      write.updatedAt = nextUpdatedAt
+      const nextAuthor = typeof write.author === 'string' && write.author.trim() ? write.author.trim() : null
+      const updated = await client.query(
+        `update public.user_books set name = $3, author = $4, status = $5,
+           current_phase = $6, best_score = $7, data = $8::jsonb,
+           updated_at = to_timestamp($9 / 1000.0)
+         where user_id = $1 and book_id = $2 and deleted_at is null`,
+        [userId, book.id, typeof write.name === 'string' ? write.name : row.name, nextAuthor,
+          typeof write.status === 'string' ? write.status : row.status,
+          Number.isFinite(Number(write.currentPhase)) ? Number(write.currentPhase) : Number(row.current_phase || 0),
+          Number.isFinite(Number(write.bestScore)) ? Number(write.bestScore) : Number(row.best_score || 0),
+          JSON.stringify({ ...write, _summaryOnly: undefined }), nextUpdatedAt],
+      )
+      if (updated.rowCount === 0) throw new BookWriteConflictError()
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback')
+      throw error
+    } finally {
+      client.release()
+    }
   }
 
   async getBook(userId: string, bookId: string): Promise<unknown | null> {

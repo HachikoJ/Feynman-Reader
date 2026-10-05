@@ -33,7 +33,7 @@ export interface PersistenceAdapter extends AuthStore {
   getUserDataSummary?(userId: string): Promise<UserDataSummary>
   getUserSettings?(userId: string): Promise<Record<string, unknown>>
   listUserBooks?(userId: string): Promise<UserBookSummary[]>
-  saveBook?(userId: string, book: unknown): Promise<void>
+  saveBook?(userId: string, book: unknown, options?: BookWriteOptions): Promise<void>
   saveAIUsageRecord?(userId: string, record: unknown): Promise<void>
   saveBookList?(userId: string, list: BookList): Promise<void>
   deleteBookList?(userId: string, listId: string): Promise<void>
@@ -63,6 +63,13 @@ export interface PersistenceAdapter extends AuthStore {
   clearAssistantMemories?(userId: string): Promise<void>
   recordBehaviorEvent?(userId: string, eventType: string, payload: unknown, occurredAt?: string): Promise<void>
   getActivityCalendar?(userId: string, from: string, to: string): Promise<ActivityDay[]>
+}
+
+export interface BookWriteOptions {
+  /** The version read by the client before it produced this write. */
+  expectedUpdatedAt?: number
+  /** The client snapshot used to calculate the changed top-level fields. */
+  baseBook?: unknown
 }
 
 export interface AdminRole {

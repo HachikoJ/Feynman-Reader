@@ -15,8 +15,8 @@ const book = {
   responses: { background: '已有完整 AI 分析' }, noteRecords: [], practiceRecords: [], qaPracticeRecords: [],
   createdAt: 1, updatedAt: 2,
 }
-const request = (value: unknown) => new Request('https://reader.example.test/api/account/books/', {
-  method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ book: value }),
+const request = (value: unknown, options: Record<string, unknown> = {}) => new Request('https://reader.example.test/api/account/books/', {
+  method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ book: value, ...options }),
 })
 
 describe('book save metadata contract', () => {
@@ -56,6 +56,14 @@ describe('book save metadata contract', () => {
     const response = await PUT(request(book))
     expect(response.status).toBe(409)
     expect(await response.json()).toEqual({ error: '书籍已更新或当前不可编辑，请重新读取后再保存。' })
+  })
+
+  it('passes a client version and base snapshot to the persistence layer', async () => {
+    const baseBook = { ...book, updatedAt: 1 }
+    expect((await PUT(request({ ...book, updatedAt: 3 }, { expectedUpdatedAt: 1, baseBook }))).status).toBe(200)
+    expect(saveBook).toHaveBeenCalledWith('session-owner', expect.objectContaining({ updatedAt: 3 }), {
+      expectedUpdatedAt: 1, baseBook,
+    })
   })
 
   it('rejects unauthenticated writes without reading the body or saving a book', async () => {
