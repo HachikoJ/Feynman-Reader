@@ -979,7 +979,7 @@ npm test -- --runInBand -- src/lib/*sanitize* src/lib/*security*
 
 ### T-25 — P3：关闭 `X-Powered-By: Next.js`
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P3
 - 粗粒度工作量：S
 - 前置依赖：T-02
@@ -1012,6 +1012,13 @@ curl -sS -D - -o /dev/null https://reader.deline.top/ | rg -i 'x-powered-by' && 
 ```
 
 **风险与回滚点**：低风险，单独配置提交即可回滚。
+
+**执行记录（2026-10-05）**
+
+- 修改：`next.config.js` 设置 `poweredByHeader: false`，并在部署安全配置测试中固定该约束。
+- 测试：部署安全测试新增配置断言。
+- 验证：`npm test -- --runInBand src/lib/__tests__/deploymentSecurity.test.ts`、`npm run lint -- --quiet` 和 `NODE_ENV=production npm run build` 通过。
+- 结果：满足本任务验收标准，可标记为已完成。
 
 ---
 

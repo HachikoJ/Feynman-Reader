@@ -82,6 +82,11 @@ describe('production security header deployment', () => {
     expect(secretScanWorkflow).toContain("git ls-files | grep -E '(^|/)\\.DS_Store$'")
   })
 
+  it('disables Next.js powered-by disclosure', () => {
+    const nextConfig = readFileSync(join(process.cwd(), 'next.config.js'), 'utf8')
+    expect(nextConfig).toContain('poweredByHeader: false')
+  })
+
   it('rejects retired browser-side activation logic in the published source', () => {
     expect(secretScanWorkflow).toContain('git grep -nE "$forbidden" -- src')
     expect(secretScanWorkflow).not.toContain('git rev-list --all')

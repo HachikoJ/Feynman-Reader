@@ -1,5 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  poweredByHeader: false,
   allowedDevOrigins: ['127.0.0.1', 'localhost'],
   agentRules: false,
   // 账号、数据同步和 OAuth 回调需要 Next.js 服务端运行时。
