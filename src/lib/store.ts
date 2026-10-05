@@ -920,7 +920,7 @@ function persistBookOrganization(previous: BookOrganizationData): void {
     })
 }
 
-function replaceBookOrganization(lists: BookList[], relations: BookRelation[]): void {
+export function replaceBookOrganization(lists: BookList[], relations: BookRelation[]): void {
   const previous = { lists: bookListsCache, relations: bookRelationsCache }
   const bookIds = new Set(booksCache.map(book => book.id))
   const normalizedLists = normalizeBookLists(lists, bookIds)

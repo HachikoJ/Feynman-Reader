@@ -39,6 +39,8 @@ jest.mock('@/lib/store', () => ({
   flushPendingStoreWrites: jest.fn(() => Promise.resolve()),
   initializeStore: jest.fn(() => Promise.resolve()),
   reloadBooksFromPersistence: jest.fn(() => Promise.resolve([])),
+  replaceBookOrganization: jest.fn(),
+  reloadBookOrganizationFromPersistence: jest.fn(() => Promise.resolve({ lists: [], relations: [] })),
   reloadSettingsFromPersistence: jest.fn(),
   replaceAIUsageRecords: jest.fn()
 }))

@@ -41,6 +41,8 @@ import {
   getBooks,
   getSettings,
   getAIUsageRecords,
+  getBookLists,
+  getBookRelations,
   getAIUsageSummary,
   saveBooks,
   saveSetting,
@@ -55,6 +57,8 @@ import {
   flushPendingSettingsWrites,
   initializeStore,
   reloadBooksFromPersistence,
+  replaceBookOrganization,
+  reloadBookOrganizationFromPersistence,
   reloadSettingsFromPersistence,
   replaceAIUsageRecords,
   subscribeToAIUsage
@@ -964,6 +968,8 @@ export default function Settings({
     const previousSettings = getSettings()
     const previousBooks = getBooks()
     const previousAIUsageRecords = getAIUsageRecords()
+    const previousBookLists = getBookLists()
+    const previousBookRelations = getBookRelations()
     setImporting(true)
     try {
       await flushPendingStoreWrites()
@@ -994,6 +1000,7 @@ export default function Settings({
         saveSettings(previousSettings)
         saveBooks(previousBooks)
         replaceAIUsageRecords(previousAIUsageRecords)
+        replaceBookOrganization(previousBookLists, previousBookRelations)
         await flushPendingStoreWrites()
         rollbackSucceeded = true
       } catch (rollbackError) {
@@ -1001,7 +1008,8 @@ export default function Settings({
       }
       const [restoredSettings] = await Promise.all([
         reloadSettingsFromPersistence().catch(() => previousSettings),
-        reloadBooksFromPersistence().catch(() => previousBooks)
+        reloadBooksFromPersistence().catch(() => previousBooks),
+        reloadBookOrganizationFromPersistence().catch(() => ({ lists: previousBookLists, relations: previousBookRelations }))
       ])
       setSettings(restoredSettings)
       onSettingsChange(restoredSettings)

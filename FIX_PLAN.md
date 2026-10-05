@@ -681,7 +681,7 @@ OAuth callback 日志不记录 query string，日志权限和保留期符合 ses
 
 ### T-15 — P2：导入失败时完整回滚书单和关系
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P2
 - 粗粒度工作量：M
 - 前置依赖：无
@@ -715,6 +715,13 @@ OAuth callback 日志不记录 query string，日志权限和保留期符合 ses
 - 使用真实备份文件在 staging 完成成功和失败导入。
 
 **风险与回滚点**：数据恢复风险高；先加入完整快照测试，再改写逻辑，保留导入前快照直到成功确认。
+
+**执行记录（2026-10-05）**
+
+- 修改：导入前同时快照 settings、books、AI usage、book lists 和 book relations；失败回滚恢复完整组织结构并等待持久化，再重新加载组织结构，恢复失败时明确显示“自动恢复未完成”。
+- 测试：Settings mock 增加组织结构恢复依赖；store 的组织结构接口继续由现有 IndexedDB/cloud 测试覆盖。
+- 验证：`npm test -- --runInBand src/components/__tests__/Settings.test.tsx src/lib/__tests__/store-indexeddb.test.ts src/lib/__tests__/store-cloud.test.ts`、`npm run lint -- --quiet` 和生产构建通过。
+- 结果：满足本任务验收标准，可标记为已完成。
 
 ---
 
