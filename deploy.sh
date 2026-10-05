@@ -19,6 +19,14 @@ if [[ -f "$ENV_FILE" ]]; then
   set +a
 fi
 
+install -d -m 755 "$DEPLOY_ROOT"
+DEPLOY_LOCK_FILE="${FEYNMAN_READER_DEPLOY_LOCK_FILE:-$DEPLOY_ROOT/.deploy.lock}"
+exec 9>"$DEPLOY_LOCK_FILE"
+if ! flock -n 9; then
+  echo "部署失败：已有另一个部署正在运行。" >&2
+  exit 1
+fi
+
 cd "$PROJECT_DIR"
 
 APP_VERSION="$(node -p 'require("./package.json").version')"
@@ -26,6 +34,10 @@ SOURCE_REV="$(git rev-parse HEAD 2>/dev/null || true)"
 SOURCE_DIRTY=false
 if [[ -n "$SOURCE_REV" && -n "$(git status --porcelain 2>/dev/null)" ]]; then
   SOURCE_DIRTY=true
+fi
+if [[ "${FEYNMAN_READER_ALLOW_DIRTY_SOURCE:-false}" != "true" && "$SOURCE_DIRTY" == "true" ]]; then
+  echo "部署失败：源码工作区不干净。请从已提交的 release commit 部署，或显式设置 FEYNMAN_READER_ALLOW_DIRTY_SOURCE=true。" >&2
+  exit 1
 fi
 SOURCE_REV="${SOURCE_REV:-${FEYNMAN_READER_SOURCE_REV:-}}"
 if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ -n "$SOURCE_REV" && ! "$SOURCE_REV" =~ ^[a-f0-9]{40}$ ]]; then
@@ -37,6 +49,8 @@ RELEASE_ID="$(date -u +%Y%m%d%H%M%S)-v${APP_VERSION}-${SOURCE_REV:0:12}"
 RELEASE_DIR="$RELEASES_DIR/$RELEASE_ID"
 NEXT_LINK="/var/www/.feynman-reader-next-${RELEASE_ID}-$$"
 CONFIG_BACKUP_DIR="$DEPLOY_ROOT/config-backup-$RELEASE_ID"
+NGINX_CONFIG_NEW="${NGINX_CONFIG}.new.$$"
+NGINX_SECURITY_CONFIG_NEW="${NGINX_SECURITY_CONFIG}.new.$$"
 PREVIOUS_RELEASE=""
 OLD_CHUNK_URL=""
 SWITCHED=0
@@ -206,10 +220,10 @@ fi
 echo "5. 原子更新并校验 Nginx 配置..."
 [[ -f "$NGINX_CONFIG" ]] && cp -a "$NGINX_CONFIG" "$CONFIG_BACKUP_DIR/reader.deline.top.conf"
 [[ -f "$NGINX_SECURITY_CONFIG" ]] && cp -a "$NGINX_SECURITY_CONFIG" "$CONFIG_BACKUP_DIR/00-feynman-security-headers.conf"
-install -m 644 "$PROJECT_DIR/00-feynman-security-headers.conf" "$NGINX_SECURITY_CONFIG.new"
-install -m 644 "$PROJECT_DIR/reader.deline.top.conf" "$NGINX_CONFIG.new"
-mv -f "$NGINX_SECURITY_CONFIG.new" "$NGINX_SECURITY_CONFIG"
-mv -f "$NGINX_CONFIG.new" "$NGINX_CONFIG"
+install -m 644 "$PROJECT_DIR/00-feynman-security-headers.conf" "$NGINX_SECURITY_CONFIG_NEW"
+install -m 644 "$PROJECT_DIR/reader.deline.top.conf" "$NGINX_CONFIG_NEW"
+mv -f "$NGINX_SECURITY_CONFIG_NEW" "$NGINX_SECURITY_CONFIG"
+mv -f "$NGINX_CONFIG_NEW" "$NGINX_CONFIG"
 CONFIGS_INSTALLED=1
 /usr/sbin/nginx -t
 

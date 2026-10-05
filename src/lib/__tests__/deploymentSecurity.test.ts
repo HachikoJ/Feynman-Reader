@@ -79,6 +79,13 @@ describe('production security header deployment', () => {
     expect(productNginx).toContain('expires off')
   })
 
+  it('serializes deployments and rejects dirty source by default', () => {
+    expect(deployScript).toContain('flock -n 9')
+    expect(deployScript).toContain('FEYNMAN_READER_ALLOW_DIRTY_SOURCE=true')
+    expect(deployScript).toContain('NGINX_CONFIG_NEW="${NGINX_CONFIG}.new.$$"')
+    expect(deployScript).toContain('NGINX_SECURITY_CONFIG_NEW="${NGINX_SECURITY_CONFIG}.new.$$"')
+  })
+
   it('retires old product aliases before they can reach configuration screens', () => {
     expect(productNginx).toContain('location = /reader { return 410; }')
     expect(productNginx).toContain('location ^~ /reader/ { return 410; }')

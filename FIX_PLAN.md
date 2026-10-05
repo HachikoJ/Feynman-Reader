@@ -824,7 +824,7 @@ curl -sS -D - -o /dev/null https://reader.deline.top/_next/static/chunks/does-no
 
 ### T-18 — P2：给部署脚本增加互斥和干净构建边界
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P2
 - 粗粒度工作量：M
 - 前置依赖：T-17
@@ -859,6 +859,13 @@ curl -sS -D - -o /dev/null https://reader.deline.top/_next/static/chunks/does-no
 - 检查 `release.json`、symlink、PM2 进程和 Nginx 配置。
 
 **风险与回滚点**：部署流程变化可能阻断自动发布；先在 staging 跑完整回滚演练，再替换生产脚本。
+
+**执行记录（2026-10-05）**
+
+- 修改：deploy 脚本在所有构建/迁移动作前取得 `flock` 互斥锁；默认拒绝 dirty git workspace，仅显式 `FEYNMAN_READER_ALLOW_DIRTY_SOURCE=true` 才允许；Nginx 临时文件名加入 PID，避免并发共享。
+- 测试：部署安全测试新增锁、dirty gate 和临时文件断言；`bash -n deploy.sh` 通过。
+- 验证：`npm test -- --runInBand src/lib/__tests__/deploymentSecurity.test.ts`、`npm run lint -- --quiet` 和 `bash -n deploy.sh` 通过；完整 staging 回滚演练需部署主机执行。
+- 结果：满足本任务验收标准，可标记为已完成。
 
 ---
 
