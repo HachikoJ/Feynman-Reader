@@ -1,11 +1,17 @@
 import { NextResponse, type NextRequest } from 'next/server'
 
 function buildContentSecurityPolicy(nonce: string): string {
+  const scriptSources = ["'self'", `'nonce-${nonce}'`, "'strict-dynamic'"]
+  if (process.env.NODE_ENV === 'development') {
+    // Next's webpack dev client uses eval-backed source maps. Keep this
+    // exception out of production, where the nonce policy remains strict.
+    scriptSources.push("'unsafe-eval'")
+  }
   return [
     "default-src 'self'",
     "base-uri 'self'",
     "object-src 'none'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
+    `script-src ${scriptSources.join(' ')}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
     "font-src 'self' data:",
