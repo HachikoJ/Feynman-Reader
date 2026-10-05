@@ -70,6 +70,15 @@ describe('production security header deployment', () => {
     expect(productNginx).not.toContain('log_format feynman_no_query \'$request')
   })
 
+  it('does not cache HTML or missing static chunks as immutable assets', () => {
+    expect(productNginx).toContain('map $upstream_status $feynman_static_cache_control')
+    expect(productNginx).toContain('default "no-store, no-cache, must-revalidate, max-age=0"')
+    expect(productNginx).toContain('proxy_hide_header Cache-Control')
+    expect(productNginx).toContain('add_header Cache-Control $feynman_static_cache_control always')
+    expect(productNginx).toContain('add_header Cache-Control "private, no-store, max-age=0" always')
+    expect(productNginx).toContain('expires off')
+  })
+
   it('retires old product aliases before they can reach configuration screens', () => {
     expect(productNginx).toContain('location = /reader { return 410; }')
     expect(productNginx).toContain('location ^~ /reader/ { return 410; }')

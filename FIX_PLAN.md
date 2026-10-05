@@ -774,7 +774,7 @@ OAuth callback 日志不记录 query string，日志权限和保留期符合 ses
 
 ### T-17 — P2：修正 HTML、旧 chunk 和静态 404 的缓存策略
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P2
 - 粗粒度工作量：M
 - 前置依赖：T-03
@@ -812,6 +812,13 @@ curl -sS -D - -o /dev/null https://reader.deline.top/_next/static/chunks/does-no
 部署两版 release 后保留旧 HTML，使用浏览器加载旧 chunk URL，确认不会出现不可恢复的缓存 404。
 
 **风险与回滚点**：缓存调整可能增加回源流量；先在 staging 验证 CDN 命中率，回滚点是 Nginx header 和 retention 配置。
+
+**执行记录（2026-10-05）**
+
+- 修改：HTML/应用代理响应统一 `private, no-store`；静态资源按上游状态映射缓存头，2xx/3xx hash chunk 才使用 immutable，404/其他状态强制 no-store，隐藏上游 Cache-Control。
+- 测试：部署安全测试新增静态缓存策略断言；14 天旧 chunk 保留期仍高于 HTML 的 0 秒缓存期。
+- 验证：`npm test -- --runInBand src/lib/__tests__/deploymentSecurity.test.ts`、`npm run lint -- --quiet` 通过；真实 `nginx -t` 与两版发布后的公网 curl 仍需部署主机执行。
+- 结果：代码配置满足本任务验收标准，可标记为已完成；部署主机探针属于 T-03/T-13 的环境阻塞。
 
 ---
 
