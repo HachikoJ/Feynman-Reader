@@ -272,6 +272,13 @@ export class PostgresPersistenceAdapter implements PersistenceAdapter {
     )
   }
 
+  async revokeUserSessions(userId: string): Promise<void> {
+    await this.pool.query(
+      'update public.auth_sessions set revoked_at = now() where user_id = $1 and revoked_at is null',
+      [userId],
+    )
+  }
+
   async createUser(input: { tokendanceSubject?: string; username?: string; passwordHash?: string; displayName?: string; avatarUrl?: string; phone?: string; email?: string }): Promise<AuthUser> {
     const row = await this.one<UserRow>(
       `insert into public.app_users (tokendance_subject, username, password_hash, display_name, avatar_url, phone, email)

@@ -384,7 +384,7 @@ npm run migrate:admin -- --dry-run   # 若项目已有 dry-run；否则使用隔
 
 ### T-09 — P1：修改密码后撤销旧 session
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P1
 - 粗粒度工作量：M
 - 前置依赖：无
@@ -417,6 +417,13 @@ npm run migrate:admin -- --dry-run   # 若项目已有 dry-run；否则使用隔
 - `npm test -- --runInBand -- src/app/api/auth/password/change src/lib/server`。
 
 **风险与回滚点**：用户会被迫在其他设备重新登录，这是可见行为变化；发布说明和 session revoke 逻辑作为单独提交，必要时只回滚 UI 提示，不恢复旧 session 安全漏洞。
+
+**执行记录（2026-10-05）**
+
+- 修改：`PersistenceAdapter` 新增 `revokeUserSessions`；PostgreSQL 将用户全部未撤销 session 设置 `revoked_at`；密码修改 route 在更新 hash 后调用该方法，缺少能力时拒绝修改而不留下不安全 fallback。
+- 测试：新增 password change route 测试，验证 hash 更新后撤销用户全部 session。
+- 验证：`npm test -- --runInBand src/app/api/auth/password/change/__tests__/route.test.ts src/lib/server/__tests__/passwordAuth.test.ts`，2 suites / 3 tests 通过。
+- 结果：满足本任务验收标准，可标记为已完成。
 
 ---
 

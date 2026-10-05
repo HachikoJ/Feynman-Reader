@@ -24,6 +24,7 @@ export interface PersistenceAdapter extends AuthStore {
   getAdminDashboard?(): Promise<AdminDashboard>
   findPasswordHashByUsername?(username: string): Promise<string | null>
   updatePasswordHash?(userId: string, passwordHash: string): Promise<void>
+  revokeUserSessions?(userId: string): Promise<void>
   mergePasswordAccountIntoWatchaAccount?(sourceUserId: string, targetUserId: string): Promise<AccountMergeResult>
   saveApiKey(record: ApiKeyRecord): Promise<void>
   getApiKey(userId: string, provider: ApiKeyRecord['provider']): Promise<ApiKeyRecord | null>

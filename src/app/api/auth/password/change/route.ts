@@ -22,7 +22,7 @@ export async function PATCH(request: Request): Promise<NextResponse> {
     const newPassword = typeof body.newPassword === 'string' ? body.newPassword : ''
     const store = getPersistence()
     const user = await store.findUserById(userId)
-    if (!user?.username || !store.findPasswordHashByUsername || !store.updatePasswordHash) {
+    if (!user?.username || !store.findPasswordHashByUsername || !store.updatePasswordHash || !store.revokeUserSessions) {
       return NextResponse.json({ error: '当前账号不支持修改密码。' }, { status: 400 })
     }
     const passwordHash = await store.findPasswordHashByUsername(user.username)
@@ -30,6 +30,7 @@ export async function PATCH(request: Request): Promise<NextResponse> {
       return NextResponse.json({ error: '当前密码不正确。' }, { status: 400 })
     }
     await store.updatePasswordHash(userId, hashPassword(newPassword))
+    await store.revokeUserSessions(userId)
     return NextResponse.json({ ok: true })
   } catch (error) {
     if (isPersistenceUnavailable(error)) return NextResponse.json({ error: '账号服务数据库尚未配置或迁移未完成。' }, { status: 503 })
