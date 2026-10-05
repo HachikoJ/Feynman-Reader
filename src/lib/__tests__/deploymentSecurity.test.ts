@@ -11,9 +11,9 @@ describe('production security header deployment', () => {
   const safelineDoc = readFileSync(join(process.cwd(), 'docs/operations/safeline-rollout.md'), 'utf8')
   const safelineVerifier = readFileSync(join(process.cwd(), 'scripts/verify-safeline-rollout.sh'), 'utf8')
   const productNginx = readFileSync(join(process.cwd(), 'reader.deline.top.conf'), 'utf8')
+  const proxySource = readFileSync(join(process.cwd(), 'src/proxy.ts'), 'utf8')
   const tokendanceSource = readFileSync(join(process.cwd(), 'src/lib/tokendance.ts'), 'utf8')
-  const requiredHeaders = [
-    'Content-Security-Policy',
+  const nginxHeaders = [
     'X-Frame-Options',
     'X-Content-Type-Options',
     'Referrer-Policy',
@@ -23,7 +23,7 @@ describe('production security header deployment', () => {
   ]
 
   it('defines every required header at the Nginx http level', () => {
-    for (const header of requiredHeaders) {
+    for (const header of nginxHeaders) {
       expect(securityConfig).toContain(`add_header ${header}`)
     }
     expect(securityConfig).toContain('"1:https" "max-age=31536000; includeSubDomains"')
@@ -34,15 +34,19 @@ describe('production security header deployment', () => {
     expect(deployScript).toContain('https://reader.deline.top/')
     expect(deployScript).toContain('/etc/nginx/conf.d/reader.deline.top.conf')
     expect(securityConfig).toContain('reader.deline.top 1;')
-    expect(securityConfig).toContain("script-src 'self';")
-    expect(securityConfig).toContain("style-src 'self' 'unsafe-inline';")
-    expect(securityConfig).not.toContain("script-src 'self' 'unsafe-inline'")
     expect(securityConfig).not.toContain('www.deline.top 1;')
-    for (const header of requiredHeaders) {
+    for (const header of ['Content-Security-Policy', ...nginxHeaders]) {
       expect(deployScript).toContain(`"${header}"`)
     }
     expect(deployScript).toContain('停用入口')
     expect(safelineVerifier).toContain('停用入口')
+  })
+
+  it('leaves CSP to the nonce-aware Next proxy instead of emitting a second static policy', () => {
+    expect(securityConfig).not.toContain('map $feynman_csp')
+    expect(securityConfig).not.toContain('add_header Content-Security-Policy')
+    expect(proxySource).toContain("response.headers.set('Content-Security-Policy', policy)")
+    expect(proxySource).toContain("script-src ${scriptSources.join(' ')}")
   })
 
   it('publishes a standalone Node service without deleting chunks used by open pages', () => {
@@ -124,7 +128,7 @@ describe('production security header deployment', () => {
     expect(safelineDoc).toContain('api.deepseek.com')
     expect(safelineDoc).toContain('观察至少一个完整高峰周期')
     expect(safelineVerifier).toContain('费曼读书助手')
-    for (const header of requiredHeaders) {
+    for (const header of nginxHeaders) {
       expect(safelineVerifier).toContain(header)
     }
     expect(safelineVerifier).toContain('POST')
