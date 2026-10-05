@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { sessionCookieName } from '@/lib/server/auth'
 import { getPersistence, isPersistenceUnavailable } from '@/lib/server/persistence'
+import { readCookieValue } from '@/lib/server/cookie'
 
 export const runtime = 'nodejs'
 
@@ -12,10 +13,8 @@ export const runtime = 'nodejs'
  */
 export async function GET(request: Request): Promise<NextResponse> {
   try {
-    const raw = request.headers.get('cookie') || ''
-    const part = raw.split(';').map(value => value.trim()).find(value => value.startsWith(`${sessionCookieName()}=`))
-    if (!part) return NextResponse.json({ user: null }, { status: 401, headers: { 'Cache-Control': 'no-store' } })
-    const sessionId = decodeURIComponent(part.slice(sessionCookieName().length + 1))
+    const sessionId = readCookieValue(request, sessionCookieName())
+    if (!sessionId) return NextResponse.json({ user: null }, { status: 401, headers: { 'Cache-Control': 'no-store' } })
     const store = getPersistence()
     const session = await store.findSession(sessionId)
     if (!session || Date.parse(session.expiresAt) <= Date.now()) return NextResponse.json({ user: null }, { status: 401, headers: { 'Cache-Control': 'no-store' } })

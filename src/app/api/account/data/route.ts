@@ -1,15 +1,8 @@
 import { NextResponse } from 'next/server'
-import { sessionCookieName } from '@/lib/server/auth'
 import { getPersistence, isPersistenceUnavailable } from '@/lib/server/persistence'
+import { sessionUserId } from '@/lib/server/sessionUser'
 
 export const runtime = 'nodejs'
-
-async function sessionUserId(request: Request): Promise<string | null> {
-  const part = (request.headers.get('cookie') || '').split(';').map(value => value.trim()).find(value => value.startsWith(`${sessionCookieName()}=`))
-  if (!part) return null
-  const session = await getPersistence().findSession(decodeURIComponent(part.slice(sessionCookieName().length + 1)))
-  return session && Date.parse(session.expiresAt) > Date.now() ? session.userId : null
-}
 
 export async function GET(request: Request): Promise<NextResponse> {
   try {

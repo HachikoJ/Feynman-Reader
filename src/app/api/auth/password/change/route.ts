@@ -1,21 +1,15 @@
 import { NextResponse } from 'next/server'
-import { hashPassword, sessionCookieName, verifyPassword } from '@/lib/server/auth'
+import { hashPassword, verifyPassword } from '@/lib/server/auth'
 import { getPersistence, isPersistenceUnavailable } from '@/lib/server/persistence'
 import { isPasswordAuthEnabled } from '@/lib/server/authConfig'
+import { sessionUserId } from '@/lib/server/sessionUser'
 
 export const runtime = 'nodejs'
-
-async function currentUserId(request: Request): Promise<string | null> {
-  const part = (request.headers.get('cookie') || '').split(';').map(value => value.trim()).find(value => value.startsWith(`${sessionCookieName()}=`))
-  if (!part) return null
-  const session = await getPersistence().findSession(decodeURIComponent(part.slice(sessionCookieName().length + 1)))
-  return session && Date.parse(session.expiresAt) > Date.now() ? session.userId : null
-}
 
 export async function PATCH(request: Request): Promise<NextResponse> {
   if (!isPasswordAuthEnabled()) return NextResponse.json({ error: '用户名密码账号已停止维护，请迁移至观猹账号。' }, { status: 403 })
   try {
-    const userId = await currentUserId(request)
+    const userId = await sessionUserId(request)
     if (!userId) return NextResponse.json({ error: '未登录。' }, { status: 401 })
     const body = await request.json() as { currentPassword?: unknown; newPassword?: unknown }
     const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : ''

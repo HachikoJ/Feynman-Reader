@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { COOKIE_TTL_SECONDS, oauthPkceCookieHeader, readOAuthState, sessionCookieHeader } from '@/lib/server/auth'
 import { getTokendanceCallbackUrl, isWatchaOAuthEnabled, TOKENDANCE_OAUTH_TOKEN_URL, TOKENDANCE_OAUTH_USERINFO_URL } from '@/lib/server/authConfig'
 import { getPersistence } from '@/lib/server/persistence'
+import { readCookieValue } from '@/lib/server/cookie'
 
 export const runtime = 'nodejs'
 
@@ -55,9 +56,7 @@ export async function GET(request: Request): Promise<NextResponse> {
   const clientId = process.env.TOKENDANCE_OAUTH_CLIENT_ID?.trim()
   const clientSecret = process.env.TOKENDANCE_OAUTH_CLIENT_SECRET?.trim()
   if (!clientId || !clientSecret) return redirectAfterOAuthError(origin, parsedState.returnTo, 'error', request)
-  const cookieHeader = request.headers.get('cookie') || ''
-  const pkceCookie = cookieHeader.split(';').map(value => value.trim()).find(value => value.startsWith('feynman_watcha_pkce='))
-  const pkceValue = pkceCookie ? decodeURIComponent(pkceCookie.slice('feynman_watcha_pkce='.length)) : ''
+  const pkceValue = readCookieValue(request, 'feynman_watcha_pkce') || ''
   const separator = pkceValue.indexOf('.')
   const nonce = separator > 0 ? pkceValue.slice(0, separator) : ''
   const verifier = separator > 0 ? pkceValue.slice(separator + 1) : ''

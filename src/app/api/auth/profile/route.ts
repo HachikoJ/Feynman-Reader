@@ -1,15 +1,9 @@
 import { NextResponse } from 'next/server'
-import { normalizeUsername, sessionCookieName } from '@/lib/server/auth'
+import { normalizeUsername } from '@/lib/server/auth'
 import { getPersistence, isPersistenceUnavailable } from '@/lib/server/persistence'
+import { sessionUserId } from '@/lib/server/sessionUser'
 
 export const runtime = 'nodejs'
-
-async function currentUserId(request: Request): Promise<string | null> {
-  const part = (request.headers.get('cookie') || '').split(';').map(value => value.trim()).find(value => value.startsWith(`${sessionCookieName()}=`))
-  if (!part) return null
-  const session = await getPersistence().findSession(decodeURIComponent(part.slice(sessionCookieName().length + 1)))
-  return session && Date.parse(session.expiresAt) > Date.now() ? session.userId : null
-}
 
 function cleanName(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
@@ -41,7 +35,7 @@ function cleanAvatar(value: unknown): string | undefined {
 
 export async function PATCH(request: Request): Promise<NextResponse> {
   try {
-    const userId = await currentUserId(request)
+    const userId = await sessionUserId(request)
     if (!userId) return NextResponse.json({ error: '未登录。' }, { status: 401 })
     const body = await request.json() as { username?: unknown; displayName?: unknown; avatarUrl?: unknown }
     const store = getPersistence()

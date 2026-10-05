@@ -4,6 +4,7 @@ import { shouldUseSecureCookies } from './auth'
 import { getPersistence } from './persistence'
 import type { AdminRole } from './persistence'
 import { sessionUserId } from './sessionUser'
+import { readCookieValue } from './cookie'
 
 const ADMIN_SESSION_COOKIE = 'feynman_admin_session'
 const ADMIN_SESSION_TTL_SECONDS = 60 * 60 * 8
@@ -48,15 +49,7 @@ export function clearLegacyAdminSessionCookieHeader(request?: Request): string {
 }
 
 export function adminSessionTokenFromRequest(request: Request): string | null {
-  const part = (request.headers.get('cookie') || '').split(';').map(value => value.trim())
-    .find(value => value.startsWith(`${ADMIN_SESSION_COOKIE}=`))
-  if (!part) return null
-  try {
-    const token = decodeURIComponent(part.slice(ADMIN_SESSION_COOKIE.length + 1))
-    return token ? token : null
-  } catch {
-    return null
-  }
+  return readCookieValue(request, ADMIN_SESSION_COOKIE)
 }
 
 export function adminSessionHashMatches(token: string, expectedHash: string): boolean {

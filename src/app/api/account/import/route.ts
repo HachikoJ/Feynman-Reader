@@ -1,17 +1,8 @@
 import { NextResponse } from 'next/server'
-import { sessionCookieName } from '@/lib/server/auth'
 import { getPersistence, isPersistenceUnavailable } from '@/lib/server/persistence'
+import { sessionUserId } from '@/lib/server/sessionUser'
 
 export const runtime = 'nodejs'
-
-async function sessionUserId(request: Request): Promise<string | null> {
-  const raw = request.headers.get('cookie') || ''
-  const part = raw.split(';').map(value => value.trim()).find(value => value.startsWith(`${sessionCookieName()}=`))
-  if (!part) return null
-  const id = decodeURIComponent(part.slice(sessionCookieName().length + 1))
-  const session = await getPersistence().findSession(id)
-  return session && Date.parse(session.expiresAt) > Date.now() ? session.userId : null
-}
 
 export async function POST(request: Request): Promise<NextResponse> {
   if (Number(request.headers.get('content-length') || 0) > 20 * 1024 * 1024) return NextResponse.json({ error: '导入文件超过 20 MB 限制。' }, { status: 413 })

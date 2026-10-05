@@ -470,7 +470,7 @@ GET 永远只读；激活状态使用 POST，并执行 Origin/CSRF 校验。
 
 ### T-11 — P1：统一安全解析 session cookie
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P1
 - 粗粒度工作量：M
 - 前置依赖：无
@@ -508,6 +508,14 @@ npm test -- --runInBand -- src/app/api/auth src/lib/server
 手工用 curl 发送非法 Cookie，验证 `/api/auth/me/`、`/api/account/data/`、OAuth callback 不返回 500。
 
 **风险与回滚点**：低业务风险；回滚点是共享 parser 提交。不要通过捕获异常后继续使用原始密文来恢复旧行为。
+
+**执行记录（2026-10-05）**
+
+- 修改：新增共享 `readCookieValue()`，session、admin、logout、account data/import/profile/password、OAuth PKCE 全部通过安全解析；非法编码按缺失 cookie 处理。
+- 测试：新增 cookie parser 和 `/api/auth/me` 非法 cookie 测试；现有 OAuth、password change、admin auth 测试继续覆盖。
+- 验证：`rg -n "decodeURIComponent\\(" src/app/api src/lib/server` 只剩共享 parser 内的一处调用。
+- 验证：5 suites / 25 tests 通过；`npm run lint -- --quiet` 通过；`NODE_ENV=production npm run build` 通过。
+- 结果：满足本任务验收标准，可标记为已完成。
 
 ---
 
