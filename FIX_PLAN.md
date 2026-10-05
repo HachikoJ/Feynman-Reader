@@ -4,7 +4,7 @@
 
 本计划基于 2026-10-03/2026-10-04 完成的源码、依赖、部署配置和线上站点审查。它是下一轮执行的完整上下文：执行者可以直接按任务编号认领、修改、验证和更新状态，不需要重新阅读上一轮审查报告。
 
-本轮只生成计划，没有修改应用代码、部署配置或依赖。生成本文件前后的代码工作区应保持干净。
+计划生成后已进入执行阶段；下面的“执行记录”和“当前执行复核”记录实际代码提交、验证证据和仍然阻塞的部署动作。下一轮应以任务条目的当前状态为准，不把历史基线当作当前状态。
 
 项目目录：`/Users/wilson/Documents/Codex/Feynman Reader`
 
@@ -153,7 +153,7 @@ NODE_ENV=production npm run build
 
 ### T-03 — P0：强制 HTTP 跳转 HTTPS
 
-- 状态：进行中
+- 状态：已阻塞
 - 优先级：P0 / 发布阻断
 - 粗粒度工作量：S
 - 前置依赖：无
@@ -195,13 +195,14 @@ curl -sS -D - -o /dev/null https://reader.deline.top/
 - 修改：80 端口只保留 ACME challenge location，其他请求统一返回 `308 https://reader.deline.top$request_uri`；不再从 HTTP 直接代理 Node。
 - 测试：`src/lib/__tests__/deploymentSecurity.test.ts` 新增 HTTP server block 检查，8 tests 通过。
 - 阻塞验证：本机没有 `nginx` executable，`nginx -t` 无法执行；线上/部署主机验证尚未完成。
-- 结果：代码和静态验收通过，真实 Nginx 配置验收待部署环境提供 `nginx -t` 证据后再标记已完成。
+- 复核（2026-10-05）：`curl http://reader.deline.top/` 仍返回 `200`，说明修复尚未部署；不能用线上旧状态替代新配置验收。
+- 结果：代码和静态验收通过，任务因缺少部署主机 `nginx -t` 与发布授权而阻塞。
 
 ---
 
 ### T-05 — P1：把整本书快照写入改为版本化并发写入
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P1
 - 粗粒度工作量：L
 - 前置依赖：T-01
@@ -241,6 +242,13 @@ curl -sS -D - -o /dev/null https://reader.deline.top/
 - 执行数据库迁移测试和 `NODE_ENV=production npm run build`。
 
 **风险与回滚点**：最高数据层风险。先用新版本字段兼容旧快照，保留旧读路径；数据库迁移和写路径分两次发布，发现冲突率异常可先切回旧写接口但不能回滚已写入的数据。
+
+**执行记录（2026-10-05）**
+
+- 修改：云端详情写入携带 `expectedUpdatedAt` 与 `baseBook`；Postgres 在行锁内执行 CAS，基线过期时只合并互不重叠的顶层字段，重叠字段抛出 `BookWriteConflictError`，API 返回 409。批量 `saveBooks` 改为逐书走版本化接口，辅助快照不再携带整本书；IndexedDB 路径保持原有 expected-version 写入。
+- 测试：`bookPersistence.test.ts` 模拟两个固定版本客户端，验证不同字段最终同时保留、同字段返回冲突、旧版本不改变数据和更新时间；`store-cloud.test.ts` 验证批量写入不再发送整本书快照；书籍 API 测试验证版本基线传递；相关测试共 40 tests 通过。
+- 验证：任务完成后的全量回归 `npm test -- --runInBand` 为 98 suites / 842 tests 通过；`npx tsc --noEmit` 通过；最终 `npm run lint -- --no-cache` 为 0 errors / 100 existing warnings；`NODE_ENV=production npm run build` 通过；`npm audit --omit=dev --audit-level=high` 通过；`git diff --check` 通过。
+- 结果：满足本任务验收标准，可标记为已完成。真实双浏览器/线上数据库演练仍属于部署环境验证，不影响本地代码验收。
 
 ---
 
@@ -590,7 +598,7 @@ npm test -- --runInBand -- src/app/api/auth src/lib/server
 
 ### T-13 — P1：避免 OAuth code/state 进入访问日志
 
-- 状态：进行中
+- 状态：已阻塞
 - 优先级：P1
 - 粗粒度工作量：M
 - 前置依赖：无
@@ -630,7 +638,7 @@ OAuth callback 日志不记录 query string，日志权限和保留期符合 ses
 - 修改：Nginx 新增 `feynman_no_query` 日志格式，使用 `$request_method $uri $server_protocol`，保留 status、耗时和 `$request_id`，HTTP/HTTPS access log 均切换到该格式，避免 `$request` 写入 OAuth query。
 - 测试：部署安全测试新增静态断言，禁止 `combined` 和 `$request` 日志格式。
 - 验证：`npm test -- --runInBand src/lib/__tests__/deploymentSecurity.test.ts`、`npm run lint -- --quiet` 通过。
-- 阻塞：当前开发机没有 `nginx`/`/usr/sbin/nginx`，无法完成真实 `nginx -t` 和 staging callback 日志探针；待部署主机验证后才能标记已完成。
+- 阻塞：当前开发机没有 `nginx`/`/usr/sbin/nginx`，无法完成真实 `nginx -t` 和 staging callback 日志探针；2026-10-05 线上旧配置仍返回带旧 header 的响应，待部署主机验证后才能标记已完成。
 
 ---
 
@@ -919,7 +927,7 @@ curl -sS -D - -o /dev/null https://reader.deline.top/_next/static/chunks/does-no
 
 ### T-21 — P3：拆分首屏重 JavaScript bundle
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P3
 - 粗粒度工作量：L
 - 前置依赖：T-01（避免在拆分时扩大账号状态问题）
@@ -954,11 +962,18 @@ curl -sS -D - -o /dev/null https://reader.deline.top/_next/static/chunks/does-no
 
 **风险与回滚点**：动态 import 可能引入 hydration/加载态回归；每个重依赖单独拆分提交，出现功能回归可单独回滚。
 
+**执行记录（2026-10-05）**
+
+- 修改：`openai` 改为在创建客户端时动态加载；`InteractivePhase`/`ReadingView` 仅保留类型导入；Markdown Word/Excel 导出拆为 `markdownExportHeavy.ts`，公共入口只在用户点击导出时动态加载 `docx`、`jszip` 和公式导出依赖。新增 `npm run check:bundle`，检查 ReaderWorkspace 初始 manifest 不含 `openai`/`pdfjs`，且轻量导出入口无重依赖静态 import。
+- 构建证据：修改前 ReaderWorkspace manifest 含 `static/chunks/openai-3314243aac34e2ef.js`，`commons` 约 2.3 MB；修改后 manifest 不再列出 OpenAI，`commons` 约 1.9 MB，导出重依赖进入独立异步 chunk `1886.aab08cffab891d6a.js`。
+- 验证：`npm run check:bundle` 通过；`npm test -- --runInBand -- src/lib/__tests__/deepseek.test.ts src/components/__tests__/ReadingView.test.tsx src/components/__tests__/MarkdownRenderer.test.tsx src/lib/__tests__/markdownExport.test.ts`，90 tests 通过；`npx tsc --noEmit`、`npm run lint -- --no-cache`（0 errors / 100 existing warnings）和 `NODE_ENV=production npm run build` 通过。最终全量回归为 98 suites / 842 tests 通过。
+- 结果：满足本任务验收标准，可标记为已完成。真实浏览器 Network 检查仍需在具备 Playwright 浏览器运行时的环境执行。
+
 ---
 
 ### T-22 — P3：收紧 CSP，去除不必要的 `unsafe-inline`
 
-- 状态：待办
+- 状态：已阻塞
 - 优先级：P3
 - 粗粒度工作量：L
 - 前置依赖：无
@@ -993,6 +1008,13 @@ curl -sS -D - -o /dev/null https://reader.deline.top/_next/static/chunks/does-no
 
 **风险与回滚点**：这是高风险前端安全配置变更；先使用 Report-Only 观察，再切换强制 CSP，保留旧 header 配置以便回滚。
 
+**执行记录（2026-10-05）**
+
+- 修改：新增 `src/proxy.ts`，为每个动态请求生成 nonce，并把同一 nonce 传给 Next.js 请求渲染和响应 CSP；`src/app/layout.tsx` 使用该 nonce；Nginx `script-src` 已移除 `unsafe-inline`，`style-src 'unsafe-inline'` 作为当前必要的最小样式例外保留。
+- 验证：`src/__tests__/proxy.test.ts` 验证每次请求 nonce 不同、脚本策略无 `unsafe-inline`、样式例外明确；`npm test -- --runInBand -- src/__tests__/proxy.test.ts src/lib/__tests__/deploymentSecurity.test.ts src/app/__tests__/startupPrompt.test.ts` 通过；`npx tsc --noEmit` 和 `NODE_ENV=production npm run build` 通过。真实 Next 进程 `curl http://127.0.0.1:8080/` 返回 `script-src 'self' 'nonce-…' 'strict-dynamic'`，HTML 中所有 Next 脚本和样式均带同一 nonce。最终全量回归 `npm test -- --runInBand` 为 98 suites / 842 tests，最终 lint 为 0 errors / 100 existing warnings，`npm audit --omit=dev --audit-level=high` 和 `npm run check:bundle` 均通过，`git diff --check` 通过。
+- 阻塞验证：当前环境没有可用 Playwright 浏览器，且无法连接 staging/线上；因此首页、登录、阅读、AI、导入、admin 的真实浏览器 CSP violation 检查尚未完成，不将本任务标记为已完成。部署后必须执行计划中的 staging 控制台/CSP report 验证。
+- 线上复核（2026-10-05）：`curl https://reader.deline.top/` 仍返回 `script-src 'self' 'unsafe-inline'` 和 `X-Powered-By: Next.js`，证明新 proxy/CSP 尚未部署；任务保持阻塞。
+
 ---
 
 ### T-23 — P3：升级 DOMPurify 并补 sanitizer 回归用例
@@ -1000,7 +1022,7 @@ curl -sS -D - -o /dev/null https://reader.deline.top/_next/static/chunks/does-no
 - 状态：已完成
 - 优先级：P3
 - 粗粒度工作量：S
-- 前置依赖：T-22（可并行，但验收一起完成）
+- 前置依赖：T-22（实现可并行；本任务的 sanitizer 验收独立完成）
 
 **问题（证据、触发场景、定位）**
 
@@ -1335,7 +1357,7 @@ curl -sS https://www.reader.deline.top/ | shasum -a 256
 
 以下事项在审查中出现，但本计划不把它们扩展成新任务：
 
-- lint 的 99 条 warning 的逐条清理；它们需要另一个维护任务，不能在本轮借机重构。
+- lint 的 100 条 warning 的逐条清理；它们需要另一个维护任务，不能在本轮借机重构。
 - `npm audit` 中仅影响 dev dependency 的漏洞；本计划只处理生产依赖中已确认的 Next.js 和 DOMPurify advisory。
 - 新增监控平台、WAF、CDN、对象存储、邮件供应商或完整灾备系统；除非某个任务的验收确实需要现有基础设施支持。
 - 视觉、文案、产品功能和信息架构改版。
@@ -1355,3 +1377,11 @@ npm audit --omit=dev --audit-level=high
 ```
 
 浏览器 E2E 需要先安装/恢复项目锁定的 Playwright Chromium；在浏览器 executable 缺失时，只能标记 E2E 为环境阻塞，不能把任务标记为“已完成”。
+
+## 当前执行复核（2026-10-05）
+
+代码侧已完成并独立提交的任务：T-01、T-02、T-05、T-06、T-07、T-08、T-09、T-10、T-11、T-12、T-14、T-15、T-16、T-17、T-18、T-20、T-21、T-23、T-25。当前本地验收证据为：`npm test -- --runInBand` 98 suites / 842 tests 通过；`npx tsc --noEmit` 通过；`npm run lint -- --no-cache` 0 errors / 100 warnings；`NODE_ENV=production npm run build` 通过；`npm audit --omit=dev --audit-level=high` 通过；`npm run check:bundle` 通过；`git diff --check` 通过。
+
+仍为“已阻塞”的任务：T-03、T-13、T-22。阻塞原因是部署主机上的 Nginx 语法/日志探针、staging 认证回调探针和真实浏览器 CSP 验证尚未完成；本机没有 Nginx executable 和可用 Playwright Chromium，且未取得发布授权。2026-10-05 对线上旧部署的探针仍看到 HTTP 200、旧 CSP 和 `X-Powered-By: Next.js`，因此不能把线上旧结果当作修复通过。
+
+仍为“待办/待确认”的任务：T-04 依赖 C-01 的 `www` 域名策略；T-19 依赖 C-02 的 ACME challenge 类型；T-24 依赖 C-03 的密码账号生命周期方案。它们不阻塞已完成的独立代码任务，也不能在决定前擅自实现。
