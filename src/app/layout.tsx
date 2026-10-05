@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next'
+import { headers } from 'next/headers'
 import './globals.css'
 import 'katex/dist/katex.min.css'
 import InstantTooltip from '@/components/InstantTooltip'
@@ -49,13 +50,6 @@ export const viewport: Viewport = {
   ],
 }
 
-const scriptSources = process.env.NODE_ENV === 'development'
-  ? "'self' 'unsafe-inline' 'unsafe-eval'"
-  : "'self' 'unsafe-inline'"
-
-const upgradeInsecureRequests = process.env.NODE_ENV === 'production' ? '; upgrade-insecure-requests' : ''
-const contentSecurityPolicy = `default-src 'self'; base-uri 'self'; object-src 'none'; script-src ${scriptSources}; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://api.deepseek.com https://tokendance.space; worker-src 'self' blob:; manifest-src 'self'; form-action 'self'${upgradeInsecureRequests}`
-
 const localCacheRecoveryScript = `
 (() => {
   if (!['localhost', '127.0.0.1', '::1'].includes(window.location.hostname)) return;
@@ -79,20 +73,17 @@ const localCacheRecoveryScript = `
   });
 })();`
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode
 }) {
+  const nonce = (await headers()).get('x-nonce') || undefined
   return (
     <html lang="zh" suppressHydrationWarning>
       <head>
-        <meta
-          httpEquiv="Content-Security-Policy"
-          content={contentSecurityPolicy}
-        />
         {process.env.NODE_ENV === 'development' && (
-          <script dangerouslySetInnerHTML={{ __html: localCacheRecoveryScript }} />
+          <script nonce={nonce} dangerouslySetInnerHTML={{ __html: localCacheRecoveryScript }} />
         )}
         <meta name="msapplication-TileColor" content="#315efb" />
         <meta name="msapplication-config" content="/browserconfig.xml" />

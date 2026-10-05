@@ -34,6 +34,9 @@ describe('production security header deployment', () => {
     expect(deployScript).toContain('https://reader.deline.top/')
     expect(deployScript).toContain('/etc/nginx/conf.d/reader.deline.top.conf')
     expect(securityConfig).toContain('reader.deline.top 1;')
+    expect(securityConfig).toContain("script-src 'self';")
+    expect(securityConfig).toContain("style-src 'self' 'unsafe-inline';")
+    expect(securityConfig).not.toContain("script-src 'self' 'unsafe-inline'")
     expect(securityConfig).not.toContain('www.deline.top 1;')
     for (const header of requiredHeaders) {
       expect(deployScript).toContain(`"${header}"`)
