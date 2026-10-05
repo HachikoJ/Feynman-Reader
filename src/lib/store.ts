@@ -1801,6 +1801,7 @@ export async function downloadDataBackup(options: BackupDownloadOptions = {}): P
 
   let data = createExportData()
   if (cloudMode) {
+    await flushPendingStoreWrites()
     const response = await fetch('/api/account/data/?format=full', { credentials: 'include', cache: 'no-store' })
     if (!response.ok) throw new Error('无法读取学习数据，导出已取消。')
     const normalized = normalizeImportData(await response.json())

@@ -8,6 +8,7 @@ import {
   reloadBookOrganizationFromPersistence, getBookLists, getBookRelations,
   updateBookList, deleteBookList, deleteBookRelation, setBookListMembership,
   addAIUsageRecord, type Book,
+  downloadDataBackup,
 } from '../store'
 
 const book = (id: string): Book => ({
@@ -176,6 +177,44 @@ describe('cloud persistence round trips', () => {
     const record = addAIUsageRecord({ task: 'analysis', model: 'test', promptTokens: 1, completionTokens: 2, totalTokens: 3, createdAt: 3, bookId: 'book-1' })
     await flushPendingStoreWrites()
     expect(requests).toEqual([{ url: '/api/account/ai-usage/', method: 'POST', body: { record } }])
+  })
+
+  it('flushes cloud writes before reading a backup snapshot', async () => {
+    Object.defineProperty(window, 'showSaveFilePicker', {
+      configurable: true,
+      value: jest.fn().mockResolvedValue({
+        createWritable: jest.fn().mockResolvedValue({
+          write: jest.fn().mockResolvedValue(undefined),
+          close: jest.fn().mockResolvedValue(undefined),
+        }),
+      }),
+    })
+    updateBook('book-1', { cover: 'https://example.test/new-cover.png' })
+
+    await expect(downloadDataBackup()).resolves.toMatchObject({ status: 'saved', format: 'json' })
+
+    expect(requests.map(request => request.method)).toEqual(['PUT', 'GET'])
+    expect(requests[0]?.url).toBe('/api/account/books/')
+    expect(requests[1]?.url).toBe('/api/account/data/?format=full')
+  })
+
+  it('does not read or save a backup when a pending cloud write fails', async () => {
+    const originalHandle = handle
+    handle = async (url, init) => {
+      if (url === '/api/account/books/' && init?.method === 'PUT') {
+        return Response.json({ error: 'write failed' }, { status: 500 })
+      }
+      return originalHandle(url, init)
+    }
+    Object.defineProperty(window, 'showSaveFilePicker', {
+      configurable: true,
+      value: jest.fn(),
+    })
+    updateBook('book-1', { cover: 'https://example.test/failing-cover.png' })
+
+    await expect(downloadDataBackup()).rejects.toThrow('write failed')
+    expect(requests.some(request => request.url === '/api/account/data/?format=full')).toBe(false)
+    expect((window as Window & { showSaveFilePicker?: jest.Mock }).showSaveFilePicker).not.toHaveBeenCalled()
   })
 
   it('reloads the store when the authenticated account identity changes', async () => {

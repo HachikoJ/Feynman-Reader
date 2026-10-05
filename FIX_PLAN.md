@@ -612,7 +612,7 @@ OAuth callback 日志不记录 query string，日志权限和保留期符合 ses
 
 ### T-14 — P2：云端备份前先清空待写队列
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P2
 - 粗粒度工作量：S
 - 前置依赖：T-01
@@ -646,6 +646,12 @@ OAuth callback 日志不记录 query string，日志权限和保留期符合 ses
 - `npm test -- --runInBand -- src/lib/__tests__/backupDownload.test.ts src/components/__tests__/Settings.test.tsx`。
 
 **风险与回滚点**：导出等待时间可能变长；保留现有取消下载行为，回滚只恢复调用顺序，不恢复旧的静默漏数据行为。
+
+**执行记录（2026-10-05）**
+
+- 修改：cloud mode 的 `downloadDataBackup()` 在读取服务端 full snapshot 前强制等待 `flushPendingStoreWrites()`；flush 失败时直接终止导出，不触发下载或备份时间更新。
+- 测试：`store-cloud.test.ts` 新增“先 PUT 后读取 full snapshot”和“待写失败不读取/不保存备份”用例。
+- 验证：针对性 cloud store 测试和生产构建通过后再提交。
 
 ---
 
