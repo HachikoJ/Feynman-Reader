@@ -7,15 +7,18 @@ jest.mock('openai', () => ({
 
 jest.mock('@/lib/server/apiKeyVault', () => ({ decryptApiKey: jest.fn(() => 'sk-test') }))
 jest.mock('@/lib/server/persistence', () => ({
-  getPersistence: jest.fn(() => ({ getApiKey: jest.fn(async () => ({ secret: {} })) }))
+  getPersistence: jest.fn(() => ({ getApiKey: jest.fn(async () => ({ secret: {} })) })),
+  isPersistenceUnavailable: jest.fn(() => false),
 }))
 jest.mock('@/lib/server/sessionUser', () => ({ sessionUserId: jest.fn(async () => 'user-1') }))
 
 import { POST } from '../route'
+import { resetAiRequestLimitsForTests } from '@/lib/server/aiRequestGuard'
 
 describe('AI completion proxy', () => {
   beforeEach(() => {
     mockCompletionCreate.mockReset()
+    resetAiRequestLimitsForTests()
   })
 
   it('retries TokenDance JSON requests without unsupported response_format', async () => {
@@ -37,5 +40,43 @@ describe('AI completion proxy', () => {
     expect(mockCompletionCreate).toHaveBeenCalledTimes(2)
     expect(mockCompletionCreate.mock.calls[0][0].response_format).toEqual({ type: 'json_object' })
     expect(mockCompletionCreate.mock.calls[1][0]).not.toHaveProperty('response_format')
+  })
+
+  it('rejects unsupported payloads before constructing an upstream request', async () => {
+    const response = await POST(new Request('https://reader.deline.top/api/ai/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'gpt-4o', messages: [{ role: 'user', content: 'x' }] }),
+    }))
+    expect(response.status).toBe(400)
+    expect(mockCompletionCreate).not.toHaveBeenCalled()
+  })
+
+  it('does not expose provider error details', async () => {
+    mockCompletionCreate.mockRejectedValue(Object.assign(new Error('secret-key and https://internal.example/stack leaked'), { status: 500 }))
+    const response = await POST(new Request('https://reader.deline.top/api/ai/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'deepseek-v4-flash-0731', messages: [{ role: 'user', content: 'hello' }] }),
+    }))
+    expect(response.status).toBe(502)
+    const data = await response.json()
+    expect(data).toEqual({ error: { code: 'AI_PROVIDER_UNAVAILABLE', message: 'AI 服务暂时无法完成请求，请稍后重试。' } })
+  })
+
+  it('rejects a third concurrent request before the provider call', async () => {
+    let resolveCompletion!: (value: unknown) => void
+    mockCompletionCreate.mockReturnValue(new Promise(resolve => { resolveCompletion = resolve }))
+    const request = () => new Request('https://reader.deline.top/api/ai/chat/completions', {
+      method: 'POST',
+      headers: { 'x-real-ip': '198.51.100.31' },
+      body: JSON.stringify({ model: 'deepseek-v4-flash-0731', messages: [{ role: 'user', content: 'hello' }] }),
+    })
+    const first = POST(request())
+    const second = POST(request())
+    await Promise.resolve()
+    const third = await POST(request())
+    expect(third.status).toBe(429)
+    expect(mockCompletionCreate).toHaveBeenCalledTimes(2)
+    resolveCompletion({ choices: [{ message: { content: 'ok' } }] })
+    await Promise.all([first, second])
   })
 })

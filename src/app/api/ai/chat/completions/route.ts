@@ -1,10 +1,12 @@
 import OpenAI from 'openai'
 import { NextResponse } from 'next/server'
 import { decryptApiKey } from '@/lib/server/apiKeyVault'
-import { getPersistence } from '@/lib/server/persistence'
+import { getPersistence, isPersistenceUnavailable } from '@/lib/server/persistence'
 import { sessionUserId } from '@/lib/server/sessionUser'
 import { TOKENDANCE_GATEWAY_URL, TOKENDANCE_REQUEST_APP_URL } from '@/lib/tokendance'
 import { isDeepSeekOfficialEnabled, isTokenDanceEnabled } from '@/lib/aiProviderPolicy'
+import { acquireAiRequest, estimateAiTokens, releaseAiRequest, validateAiRequest, type ValidatedAiRequest } from '@/lib/server/aiRequestGuard'
+import { readJsonBody, requestBodyErrorResponse } from '@/lib/server/requestBody'
 
 export const runtime = 'nodejs'
 
@@ -46,13 +48,10 @@ function getRecoveryAction(error: unknown): string | null {
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
-  if (Number(request.headers.get('content-length') || 0) > 4 * 1024 * 1024) {
-    return NextResponse.json({ error: { message: '请求内容超过 4 MB 限制。' } }, { status: 413 })
-  }
+  let rateKey: string | null = null
   try {
     const userId = await sessionUserId(request)
     if (!userId) return NextResponse.json({ error: { message: '未登录。' } }, { status: 401 })
-    const store = getPersistence()
     const requestedProvider = request.headers.get('x-feynman-ai-provider') === 'deepseek' ? 'deepseek' : 'tokendance'
     if (requestedProvider === 'tokendance' && !isTokenDanceEnabled()) {
       return NextResponse.json({ error: { message: '当前部署暂未开放 TokenDance AI 配置渠道。' } }, { status: 503 })
@@ -60,10 +59,16 @@ export async function POST(request: Request): Promise<NextResponse> {
     if (requestedProvider === 'deepseek' && !isDeepSeekOfficialEnabled()) {
       return NextResponse.json({ error: { message: '当前部署暂未开放 DeepSeek 官方配置渠道。' } }, { status: 503 })
     }
+    const payload = await readJsonBody<Record<string, unknown>>(request, 512 * 1024)
+    const validated = validateAiRequest(payload, requestedProvider)
+    if ('status' in validated) return NextResponse.json({ error: { message: validated.message } }, { status: validated.status })
+    const guard = validated as ValidatedAiRequest
+    const rate = acquireAiRequest(request, userId, estimateAiTokens(guard))
+    if (!rate.allowed) return NextResponse.json({ error: { code: 'AI_RATE_LIMITED', message: 'AI 请求过于频繁或已达到今日额度，请稍后再试。' } }, { status: 429, headers: { 'Retry-After': String(rate.retryAfter) } })
+    rateKey = rate.key
+    const store = getPersistence()
     const record = await store.getApiKey(userId, requestedProvider)
     if (!record) return NextResponse.json({ error: { message: `请先在设置中配置${requestedProvider === 'deepseek' ? ' DeepSeek 官方' : ' TokenDance'} API Key，并确认 AI 数据传输同意。` } }, { status: 403 })
-    const payload = await request.json() as Record<string, unknown>
-    if (payload.stream === true) return NextResponse.json({ error: { message: '暂不支持流式请求。' } }, { status: 400 })
     const secret = decryptApiKey(record.secret)
     const client = new OpenAI({
       baseURL: requestedProvider === 'deepseek' ? 'https://api.deepseek.com' : TOKENDANCE_GATEWAY_URL,
@@ -73,12 +78,12 @@ export async function POST(request: Request): Promise<NextResponse> {
     })
     let completion: OpenAI.Chat.Completions.ChatCompletion
     try {
-      completion = await client.chat.completions.create(payload as unknown as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming)
+      completion = await client.chat.completions.create(guard as unknown as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming)
     } catch (error) {
       // TokenDance accepts the JSON instruction in the prompt even when a
       // gateway deployment does not expose OpenAI's optional response_format.
-      if (payload.response_format && isStructuredOutputUnsupported(error)) {
-        const { response_format: _responseFormat, ...fallbackPayload } = payload
+      if (guard.response_format && isStructuredOutputUnsupported(error)) {
+        const { response_format: _responseFormat, ...fallbackPayload } = guard
         completion = await client.chat.completions.create(
           fallbackPayload as unknown as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming
         )
@@ -88,13 +93,19 @@ export async function POST(request: Request): Promise<NextResponse> {
     }
     return NextResponse.json(completion)
   } catch (error) {
-    const status = typeof error === 'object' && error && 'status' in error && Number.isInteger((error as { status?: unknown }).status)
+    const bodyError = requestBodyErrorResponse(error)
+    if (bodyError) return NextResponse.json({ error: { message: bodyError.message } }, { status: bodyError.status })
+    if (isPersistenceUnavailable(error)) return NextResponse.json({ error: { code: 'AI_ACCOUNT_SERVICE_UNAVAILABLE', message: '账号服务暂时不可用，请稍后重试。' } }, { status: 503 })
+    const upstreamStatus = typeof error === 'object' && error && 'status' in error && Number.isInteger((error as { status?: unknown }).status)
       ? Number((error as { status: number }).status)
       : 500
-    const message = error instanceof Error ? error.message : 'AI 请求失败。'
+    const status = upstreamStatus === 429 ? 429 : upstreamStatus === 413 ? 413 : 502
     const headers = new Headers({ 'Cache-Control': 'no-store' })
     const recoveryAction = getRecoveryAction(error)
     if (recoveryAction) headers.set('TokenDance-Recovery-Action', recoveryAction)
-    return NextResponse.json({ error: { message } }, { status: status >= 400 && status < 600 ? status : 500, headers })
+    const code = status === 429 ? 'AI_PROVIDER_RATE_LIMITED' : status === 413 ? 'AI_PROVIDER_REQUEST_TOO_LARGE' : 'AI_PROVIDER_UNAVAILABLE'
+    return NextResponse.json({ error: { code, message: 'AI 服务暂时无法完成请求，请稍后重试。' } }, { status, headers })
+  } finally {
+    if (rateKey) releaseAiRequest(request, rateKey)
   }
 }

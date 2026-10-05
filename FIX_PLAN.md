@@ -246,7 +246,7 @@ curl -sS -D - -o /dev/null https://reader.deline.top/
 
 ### T-06 — P1：限制 AI 代理的输入、调用频率和成本
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P1
 - 粗粒度工作量：L
 - 前置依赖：无
@@ -282,6 +282,15 @@ AI route 成为有明确 schema、模型白名单、token 上限、并发限制�
 - 运行限流压测脚本，确认 429 和服务端资源上限。
 
 **风险与回滚点**：可能误伤正常长文本分析。先以日志模式统计真实请求边界，再启用硬限制；保留环境变量形式的临时额度开关，默认仍必须有上限。
+
+**执行记录（2026-10-05）**
+
+- 修改：新增 AI request guard，限制请求体 512 KB、消息数量 80、单消息 60,000 字符、总输入 240,000 字符、输出 8,000 tokens；只接受允许的模型、角色、参数和 `json_object` response format，拒绝 stream 与未知字段。
+- 修改：新增按用户/IP 的并发（用户 2、IP 10）、每分钟请求数（用户 20、IP 60）和 UTC 日 token 预算（用户 200,000、IP 1,000,000）；拒绝发生在创建 OpenAI client/调用上游前，响应带 `Retry-After`。
+- 修改：上游错误统一映射为固定 code/message，保留允许的 TokenDance recovery action，不再返回 provider 原始 message、URL、secret 或堆栈。
+- 测试：guard 单元测试覆盖白名单、输入边界、并发释放；route 测试覆盖拒绝请求不触达 provider、第三并发请求 429、上游错误脱敏和 JSON fallback。
+- 验证：`npm test -- --runInBand src/app/api/ai/chat/completions/__tests__/route.test.ts src/lib/server/__tests__/aiRequestGuard.test.ts`，2 suites / 7 tests 通过；`npm run lint -- --quiet` 和 `NODE_ENV=production npm run build` 通过。
+- 结果：满足本任务验收标准，可标记为已完成。当前部署为单 PM2 fork；若未来扩容为多实例，需将限流桶迁移到共享存储后再扩容。
 
 ---
 
