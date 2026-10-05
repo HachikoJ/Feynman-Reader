@@ -26,6 +26,7 @@ import type { BookList, BookRelation } from '@/lib/bookRelations'
 import { SAMPLE_BOOK_ID } from '@/lib/sampleBook'
 import { mergeDefaultQuotes } from '@/lib/defaultQuotes'
 import { isWatchaOAuthEnabled } from './authConfig'
+import { databaseSslConfig } from './databaseSsl'
 
 type UserRow = {
   id: string
@@ -173,15 +174,12 @@ export class PostgresPersistenceAdapter implements PersistenceAdapter {
 
   constructor(connectionString = process.env.DATABASE_URL) {
     if (!connectionString?.trim()) throw new Error('DATABASE_URL is not configured.')
-    const ca = process.env.DATABASE_SSL_CA?.replace(/\\n/g, '\n').trim()
-    const databaseHost = new URL(connectionString).hostname.toLowerCase()
-    const localDatabase = databaseHost === '127.0.0.1' || databaseHost === 'localhost' || databaseHost === '::1'
     this.pool = new Pool({
       connectionString,
       max: Number(process.env.DATABASE_POOL_MAX || 10),
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,
-      ssl: localDatabase ? false : ca ? { ca, rejectUnauthorized: true } : { rejectUnauthorized: false },
+      ssl: databaseSslConfig(connectionString),
     })
   }
 

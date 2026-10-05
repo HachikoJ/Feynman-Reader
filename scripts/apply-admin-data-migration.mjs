@@ -3,15 +3,14 @@ import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import pg from 'pg'
+import { databaseSslConfig } from './database-ssl.mjs'
 
 const connectionString = process.env.DATABASE_URL?.trim()
 if (!connectionString) throw new Error('DATABASE_URL is not configured.')
 const migrationFile = resolve(dirname(fileURLToPath(import.meta.url)), '../supabase/migrations/013_admin_data_changes.sql')
 const sql = await readFile(migrationFile, 'utf8')
 const url = new URL(connectionString)
-const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
-const ca = process.env.DATABASE_SSL_CA?.replace(/\\n/g, '\n').trim()
-const client = new pg.Client({ connectionString, ssl: local ? false : ca ? { ca, rejectUnauthorized: true } : { rejectUnauthorized: false } })
+const client = new pg.Client({ connectionString, ssl: databaseSslConfig(connectionString) })
 const readinessSql = `select exists (
   select 1 from pg_class t join pg_namespace n on n.oid = t.relnamespace
   where n.nspname = 'public' and t.relname = 'admin_data_changes' and t.relrowsecurity

@@ -287,7 +287,7 @@ AI route 成为有明确 schema、模型白名单、token 上限、并发限制�
 
 ### T-07 — P1：远程 PostgreSQL 强制校验证书
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P1
 - 粗粒度工作量：M
 - 前置依赖：无
@@ -327,6 +327,15 @@ npm run migrate:admin -- --dry-run   # 若项目已有 dry-run；否则使用隔
 再使用带有效 CA 的 staging 数据库做一次真实连接测试。
 
 **风险与回滚点**：配置缺失会阻断部署，这是预期的安全失败；回滚只能恢复代码版本，不能重新启用不校验证书的生产 fallback。
+
+**执行记录（2026-10-05）**
+
+- 修改：新增 `src/lib/server/databaseSsl.ts` 和 `scripts/database-ssl.mjs`，本机数据库允许明文，远程数据库没有 `DATABASE_SSL_CA` 时直接失败，有 CA 时固定 `rejectUnauthorized: true`。
+- 修改：替换 persistence、admin server 和所有管理员/迁移脚本的 `rejectUnauthorized: false` fallback。
+- 验证：`rg -n "rejectUnauthorized:\\s*false" src scripts` 无生产代码匹配。
+- 验证：`npm test -- --runInBand src/lib/server/__tests__/databaseSsl.test.ts src/lib/server/__tests__/adminData.test.ts src/lib/server/__tests__/adminMutations.test.ts`，3 suites / 68 tests 通过。
+- 验证：所有相关 `.mjs` 通过 `node --check`；`npm run lint -- --quiet` 通过；`NODE_ENV=production npm run build` 通过。
+- 结果：满足本任务验收标准，可标记为已完成。
 
 ---
 

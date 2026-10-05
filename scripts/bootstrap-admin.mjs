@@ -2,6 +2,7 @@
 import { createCipheriv, createHash, randomBytes } from 'node:crypto'
 import pg from 'pg'
 import { Secret, TOTP } from 'otpauth'
+import { databaseSslConfig } from './database-ssl.mjs'
 
 const connectionString = process.env.DATABASE_URL?.trim()
 const userId = process.env.ADMIN_USER_ID?.trim()
@@ -20,8 +21,7 @@ const encrypted = {
   keyFingerprint: createHash('sha256').update(key).digest('hex').slice(0, 16),
 }
 const otp = new TOTP({ issuer: '费曼读书助手', label: '系统管理员', secret: Secret.fromBase32(secret), algorithm: 'SHA1', digits: 6, period: 30 })
-const ca = process.env.DATABASE_SSL_CA?.replace(/\\n/g, '\n').trim()
-const client = new pg.Client({ connectionString, ssl: ca ? { ca, rejectUnauthorized: true } : { rejectUnauthorized: false } })
+const client = new pg.Client({ connectionString, ssl: databaseSslConfig(connectionString) })
 try {
   await client.connect()
   const user = await client.query('select id, tokendance_subject from public.app_users where id = $1 and login_disabled_at is null', [userId])

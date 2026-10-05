@@ -1,4 +1,5 @@
 import { Pool } from 'pg'
+import { databaseSslConfig } from './databaseSsl'
 
 export type AdminDataColumn = { key: string; label: string }
 export type AdminDataTable = {
@@ -162,11 +163,8 @@ function database(): Pool {
   if (pool) return pool
   const connectionString = process.env.DATABASE_URL?.trim()
   if (!connectionString) throw new Error('DATABASE_URL is not configured.')
-  const ca = process.env.DATABASE_SSL_CA?.replace(/\\n/g, '\n').trim()
-  const host = new URL(connectionString).hostname.toLowerCase()
-  const local = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(host)
   pool = new Pool({ connectionString, max: 3, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 10_000,
-    ssl: local ? false : ca ? { ca, rejectUnauthorized: true } : { rejectUnauthorized: false } })
+    ssl: databaseSslConfig(connectionString) })
   return pool
 }
 

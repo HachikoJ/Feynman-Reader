@@ -1,13 +1,13 @@
 /* Deployment-time verification for the server-only administrator boundary. */
 import pg from 'pg'
+import { databaseSslConfig } from './database-ssl.mjs'
 
 const connectionString = process.env.DATABASE_URL?.trim()
 if (!connectionString) throw new Error('DATABASE_URL is not configured.')
 
-const ca = process.env.DATABASE_SSL_CA?.replace(/\\n/g, '\n').trim()
 const client = new pg.Client({
   connectionString,
-  ssl: ca ? { ca, rejectUnauthorized: true } : { rejectUnauthorized: false },
+  ssl: databaseSslConfig(connectionString),
 })
 
 function assert(condition, message) {

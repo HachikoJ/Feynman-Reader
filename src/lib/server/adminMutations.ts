@@ -4,6 +4,7 @@ import { normalizeBooks, normalizeBookLists, normalizeBookRelations, normalizeSe
 import { encryptApiKey, decryptApiKey, type EncryptedSecret } from './apiKeyVault'
 import { adminIdentityMatches } from './adminAuth'
 import { isAdminSensitiveField } from './adminData'
+import { databaseSslConfig } from './databaseSsl'
 
 type Row = Record<string, unknown>
 export class AdminMutationError extends Error {}
@@ -27,10 +28,8 @@ function database(): Pool {
   if (!pool) {
     const connectionString = process.env.DATABASE_URL
     if (!connectionString) throw new AdminMutationError('数据库未配置。')
-    const local = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(connectionString).hostname)
-    const ca = process.env.DATABASE_SSL_CA?.replace(/\\n/g, '\n').trim()
     pool = new Pool({ connectionString, max: 3, connectionTimeoutMillis: 10_000,
-      ssl: local ? false : ca ? { ca, rejectUnauthorized: true } : { rejectUnauthorized: false } })
+      ssl: databaseSslConfig(connectionString) })
   }
   return pool
 }

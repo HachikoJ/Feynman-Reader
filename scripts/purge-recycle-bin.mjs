@@ -1,5 +1,6 @@
 /* eslint-disable no-console */
 import { readFileSync } from 'node:fs'
+import { databaseSslConfig } from './database-ssl.mjs'
 
 const envFile = process.env.FEYNMAN_READER_ENV_FILE || '/etc/feynman-reader.env'
 try {
@@ -22,12 +23,11 @@ if (!process.env.DATABASE_URL) {
   process.exitCode = 1
 } else {
   const { Pool } = await import('pg')
-  const ca = process.env.DATABASE_SSL_CA?.replace(/\\n/g, '\n').trim()
   const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
     max: 1,
     connectionTimeoutMillis: 10_000,
-    ssl: ca ? { ca, rejectUnauthorized: true } : { rejectUnauthorized: false },
+    ssl: databaseSslConfig(process.env.DATABASE_URL),
   })
   try {
     const result = await pool.query(`delete from public.user_books

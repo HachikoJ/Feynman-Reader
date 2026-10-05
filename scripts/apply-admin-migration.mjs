@@ -3,14 +3,14 @@ import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import pg from 'pg'
+import { databaseSslConfig } from './database-ssl.mjs'
 
 const connectionString = process.env.DATABASE_URL?.trim()
 if (!connectionString) throw new Error('DATABASE_URL is not configured.')
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const migrationFile = resolve(projectRoot, 'supabase/migrations/011_admin_security.sql')
 const sql = await readFile(migrationFile, 'utf8')
-const ca = process.env.DATABASE_SSL_CA?.replace(/\\n/g, '\n').trim()
-const client = new pg.Client({ connectionString, ssl: ca ? { ca, rejectUnauthorized: true } : { rejectUnauthorized: false } })
+const client = new pg.Client({ connectionString, ssl: databaseSslConfig(connectionString) })
 
 try {
   await client.connect()
