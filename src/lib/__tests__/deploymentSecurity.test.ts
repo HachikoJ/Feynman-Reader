@@ -62,6 +62,14 @@ describe('production security header deployment', () => {
     expect(httpServer).not.toContain('proxy_pass http://127.0.0.1:8080;')
   })
 
+  it('uses a query-free access log format for OAuth callbacks', () => {
+    expect(productNginx).toContain('log_format feynman_no_query')
+    expect(productNginx).toContain('"$request_method $uri $server_protocol"')
+    expect(productNginx).toContain('rt=$request_time request_id=$request_id')
+    expect(productNginx).not.toContain('access_log /var/log/nginx/reader.deline.top.access.log combined')
+    expect(productNginx).not.toContain('log_format feynman_no_query \'$request')
+  })
+
   it('retires old product aliases before they can reach configuration screens', () => {
     expect(productNginx).toContain('location = /reader { return 410; }')
     expect(productNginx).toContain('location ^~ /reader/ { return 410; }')

@@ -573,7 +573,7 @@ npm test -- --runInBand -- src/app/api/auth src/lib/server
 
 ### T-13 — P1：避免 OAuth code/state 进入访问日志
 
-- 状态：待办
+- 状态：进行中
 - 优先级：P1
 - 粗粒度工作量：M
 - 前置依赖：无
@@ -607,6 +607,13 @@ OAuth callback 日志不记录 query string，日志权限和保留期符合 ses
 - `/usr/sbin/nginx -t`。
 
 **风险与回滚点**：会减少 OAuth 故障排查信息；保留 request id 和服务端结构化错误日志，回滚点是 log format 配置。
+
+**执行记录（2026-10-05）**
+
+- 修改：Nginx 新增 `feynman_no_query` 日志格式，使用 `$request_method $uri $server_protocol`，保留 status、耗时和 `$request_id`，HTTP/HTTPS access log 均切换到该格式，避免 `$request` 写入 OAuth query。
+- 测试：部署安全测试新增静态断言，禁止 `combined` 和 `$request` 日志格式。
+- 验证：`npm test -- --runInBand src/lib/__tests__/deploymentSecurity.test.ts`、`npm run lint -- --quiet` 通过。
+- 阻塞：当前开发机没有 `nginx`/`/usr/sbin/nginx`，无法完成真实 `nginx -t` 和 staging callback 日志探针；待部署主机验证后才能标记已完成。
 
 ---
 
