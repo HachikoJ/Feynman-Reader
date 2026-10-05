@@ -429,7 +429,7 @@ npm run migrate:admin -- --dry-run   # 若项目已有 dry-run；否则使用隔
 
 ### T-10 — P1：将迁移激活从 GET 改为受 CSRF 保护的 POST
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P1
 - 粗粒度工作量：M
 - 前置依赖：无
@@ -465,6 +465,13 @@ GET 永远只读；激活状态使用 POST，并执行 Origin/CSRF 校验。
 - `npm test -- --runInBand -- src/app/api/account/migration`。
 
 **风险与回滚点**：迁移是一次性流程。保留旧读取 API 兼容窗口，但禁止旧 GET 激活；若 UI 回归，只回滚客户端调用，不恢复 GET 写入。
+
+**执行记录（2026-10-05）**
+
+- 修改：migration GET 永远以只读模式读取；激活改为 JSON POST，并要求请求 Origin 与当前站点同源；客户端 `getMigrationState(true)` 改用 POST。新增 route 测试覆盖旧 GET、合法同源 POST 和跨站 POST。
+- 测试：`npm test -- --runInBand src/app/api/account/migration/__tests__/route.test.ts src/lib/server/__tests__/auth.test.ts`，2 suites / 11 tests 通过。
+- 验证：`npm run lint -- --quiet` 通过；`NODE_ENV=production npm run build` 通过。
+- 结果：满足本任务验收标准，可标记为已完成。
 
 ---
 

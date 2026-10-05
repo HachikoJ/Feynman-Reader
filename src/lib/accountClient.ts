@@ -284,8 +284,12 @@ export async function getRecycleBin(): Promise<RecycleBinItem[]> {
 }
 
 export async function getMigrationState(activateWindow = false): Promise<MigrationState> {
-  const query = activateWindow ? '?activate=1' : ''
-  const response = await fetch(`/api/account/migration/${query}`, { credentials: 'include', cache: 'no-store' })
+  const response = activateWindow
+    ? await fetch('/api/account/migration/', {
+      method: 'POST', credentials: 'include', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activate: true }),
+    })
+    : await fetch('/api/account/migration/', { credentials: 'include', cache: 'no-store' })
   const data = await response.json().catch(() => ({})) as { error?: string }
   if (!response.ok) throw new Error(data.error || '无法读取历史数据迁移状态。')
   return data as MigrationState
