@@ -938,7 +938,7 @@ curl -sS -D - -o /dev/null https://reader.deline.top/_next/static/chunks/does-no
 
 ### T-23 — P3：升级 DOMPurify 并补 sanitizer 回归用例
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P3
 - 粗粒度工作量：S
 - 前置依赖：T-22（可并行，但验收一起完成）
@@ -974,6 +974,13 @@ npm test -- --runInBand -- src/lib/*sanitize* src/lib/*security*
 ```
 
 **风险与回滚点**：升级可能改变少量 HTML 清洗结果；保留现有快照/语义测试，发现内容回归时只回滚依赖并修正 allowlist，不放宽安全规则。
+
+**执行记录（2026-10-05）**
+
+- 修改：将 `dompurify` 固定升级到 `3.4.16`；新增 HTML、SVG、event handler、`javascript:` 和 detached subtree payload 回归测试。
+- 测试：`npm test -- --runInBand src/lib/__tests__/sanitizeHtml.test.ts`，全部通过。
+- 验证：`npm audit --omit=dev --audit-level=high` 不再报告 DOMPurify advisory；`npm run lint -- --quiet` 和生产构建通过。
+- 结果：满足本任务验收标准，可标记为已完成。
 
 ---
 

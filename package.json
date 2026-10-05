@@ -36,7 +36,7 @@
     "@lexical/utils": "^0.49.0",
     "@lingo-reader/mobi-parser": "^0.4.6",
     "docx": "^9.7.1",
-    "dompurify": "^3.4.14",
+    "dompurify": "3.4.16",
     "jszip": "^3.10.1",
     "katex": "^0.18.4",
     "lexical": "^0.49.0",
