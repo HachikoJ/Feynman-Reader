@@ -245,7 +245,6 @@ curl -fsS --retry 5 --retry-connrefused --retry-delay 2 --connect-timeout 5 --ma
 systemctl reload nginx
 
 echo "7. 验证公网首页、健康检查、新旧 Chunk 与 HTTPS 安全响应头..."
-RESPONSE_HEADERS="$(curl -fsSI --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 20 "https://reader.deline.top/?release=$RELEASE_ID")"
 REQUIRED_HEADERS=(
   "Content-Security-Policy"
   "X-Frame-Options"
@@ -256,11 +255,26 @@ REQUIRED_HEADERS=(
   "Strict-Transport-Security"
 )
 
-for header in "${REQUIRED_HEADERS[@]}"; do
-  if ! grep -qi "^${header}:" <<< "$RESPONSE_HEADERS"; then
-    echo "部署失败：公网 HTTPS 响应缺少 ${header}" >&2
+# nginx -s reload returns after signalling the master, before new workers
+# necessarily serve traffic. Retry the complete header contract, not only curl.
+for header_attempt in {1..10}; do
+  RESPONSE_HEADERS="$(curl -fsSI --connect-timeout 10 --max-time 20 "https://reader.deline.top/?release=$RELEASE_ID")" || RESPONSE_HEADERS=""
+  missing_header=""
+  for header in "${REQUIRED_HEADERS[@]}"; do
+    if ! grep -qi "^${header}:" <<< "$RESPONSE_HEADERS"; then
+      missing_header="$header"
+      break
+    fi
+  done
+  if [[ -z "$missing_header" ]]; then
+    break
+  fi
+  if [[ "$header_attempt" == 10 ]]; then
+    echo "部署失败：公网 HTTPS 响应缺少 ${missing_header}" >&2
     exit 1
   fi
+  echo "等待 Nginx 配置生效（${header_attempt}/10）：缺少 ${missing_header}"
+  sleep 2
 done
 
 curl -fsS --retry 3 --connect-timeout 10 --max-time 20 "https://reader.deline.top/api/health/" | grep -q '"status":"ok"'

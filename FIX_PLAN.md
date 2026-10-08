@@ -309,6 +309,8 @@ AI route 成为有明确 schema、模型白名单、token 上限、并发限制�
 - 发布验收：待本次授权范围内的远程 `deploy.sh` 完成后追加版本和探针结果。回滚点为发布前目录 `20261005070635-v0.4.6-0b483382428a`；回滚到它会恢复已知 AI 400 故障，应优先保留此兼容修复。
 - 第一次发布（源码 `b9aae88`）：构建、Nginx 语法和本机健康检查通过，但公网安全头检查缺少 `X-Frame-Options`，脚本退出 1 并自动回滚。已核对 symlink 恢复到旧目录且 `/api/health/` 为 `{"status":"ok"}`。不是 AI 代码修复失败，而是旧 Nginx 缓存配置的安全头继承缺陷阻塞发布。
 - 必要部署修复：`reader.deline.top.conf` 五个自定义 `add_header Cache-Control` 的 location 显式补回六项现有安全头。Nginx 1.24 在子 location 存在任何 `add_header` 时不继承上层该指令，先前只检查 http 级定义的测试遗漏了这一场景。保留缓存策略、CSP 单一来源和所有部署安全验收；新增逐 location 回归，修改前失败、修改后通过。相关四个测试文件共 4 suites / 73 tests 通过。
+- 第二次发布（源码 `deaa05f`）：安全头检查仍立即失败并回滚。随后在云端使用独立 Nginx master、仅绑定 `127.0.0.1:28080/28443` 验证新配置，首页和健康接口实际返回全部六项安全头；验证实例已正常退出。部署脚本的 `systemctl reload nginx` 是异步信号，立即发起的探针可能仍由旧 worker 处理。
+- 必要发布时序修复：`deploy.sh` 在 reload 后最多检查完整安全头契约 10 次，每次失败间隔 2 秒，curl 仍有连接/总超时；持续缺任一必需头仍退出 1 并回滚。新增执行真实 Bash gate 的回归，验证完整头通过、始终缺 `X-Frame-Options` 时第 10 次失败，不能靠重试绕过安全验收。部署测试 15 tests、`bash -n deploy.sh`、受影响测试 lint、`git diff --check` 均通过。
 - 独立审计结果（2026-10-08）：重新运行 `npm audit --omit=dev --audit-level=high --json`，当前为 7 条生产依赖告警（2 High、3 Moderate、2 Low）；High 来自 `sharp` 的 `GHSA-wq5f-xc86-pv6w` 和 `source-map-js` 的 `GHSA-68fv-2mgg-jv7q`。此结果替代历史“0 vulnerabilities”作为当前依赖状态，不影响本次参数兼容性定位；未执行 `npm audit fix` 或范围外依赖变更，留待独立维护。
 
 ---

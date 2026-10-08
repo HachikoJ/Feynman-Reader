@@ -2,6 +2,7 @@
 
 import { readFileSync } from 'fs'
 import { join } from 'path'
+import { spawnSync } from 'child_process'
 
 describe('production security header deployment', () => {
   const securityConfig = readFileSync(join(process.cwd(), '00-feynman-security-headers.conf'), 'utf8')
@@ -40,6 +41,23 @@ describe('production security header deployment', () => {
     }
     expect(deployScript).toContain('停用入口')
     expect(safelineVerifier).toContain('停用入口')
+  })
+
+  it('waits for reload headers but still fails when a required security header stays missing', () => {
+    const check = deployScript.slice(deployScript.indexOf('REQUIRED_HEADERS=('), deployScript.indexOf('\ncurl -fsS --retry 3 --connect-timeout'))
+    const run = (headers: string) => spawnSync('bash', ['-c', `
+      set -Eeuo pipefail
+      RELEASE_ID=test
+      curl() { printf '%s\\n' "$MOCK_HEADERS"; }
+      sleep() { :; }
+      ${check}
+    `], { env: { ...process.env, MOCK_HEADERS: headers }, encoding: 'utf8' })
+    const headers = ['Content-Security-Policy', ...nginxHeaders].map(header => `${header}: test`).join('\n')
+    expect(run(headers).status).toBe(0)
+    const failed = run(headers.replace('X-Frame-Options: test', ''))
+    expect(failed.status).toBe(1)
+    expect(failed.stdout).toContain('9/10')
+    expect(failed.stderr).toContain('公网 HTTPS 响应缺少 X-Frame-Options')
   })
 
   it('leaves CSP to the nonce-aware Next proxy instead of emitting a second static policy', () => {
