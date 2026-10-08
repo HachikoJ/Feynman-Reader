@@ -86,6 +86,18 @@ describe('production security header deployment', () => {
     expect(productNginx).toContain('expires off')
   })
 
+  it('keeps security headers in every location that overrides add_header inheritance', () => {
+    const locations = [...productNginx.matchAll(/location [^{]+\{((?:[^{}]|\{[^{}]*\})*)\}/g)]
+      .map(match => match[1]).filter(body => body.includes('add_header Cache-Control'))
+    expect(locations).toHaveLength(5)
+    for (const body of locations) {
+      for (const header of nginxHeaders) {
+        const directive = securityConfig.split('\n').find(line => line.startsWith(`add_header ${header} `))!
+        expect(body).toContain(directive)
+      }
+    }
+  })
+
   it('serializes deployments and rejects dirty source by default', () => {
     expect(deployScript).toContain('flock -n 9')
     expect(deployScript).toContain('FEYNMAN_READER_ALLOW_DIRTY_SOURCE=true')
