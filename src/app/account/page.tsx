@@ -385,6 +385,12 @@ const assistantMemoryCategoryLabels: Record<string, string> = {
   goal: "目标",
   workflow: "工作流",
 };
+const activityHeatmapColors = [
+  "bg-[#9be9a8]",
+  "bg-[#40c463]",
+  "bg-[#30a14e]",
+  "bg-[#216e39]",
+];
 
 function ActivityCalendar({
   endDate,
@@ -399,6 +405,11 @@ function ActivityCalendar({
   const byDate = new Map(days.map((day) => [day.date, day]));
   const weeks = activityWeeks(endDate);
   const total = days.reduce((sum, day) => sum + day.count, 0);
+  const maxCount = Math.max(1, ...days.map((day) => day.count));
+  const activityColor = (count: number) =>
+    count > 0
+      ? activityHeatmapColors[Math.min(3, Math.ceil((count / maxCount) * 4) - 1)]
+      : "bg-[var(--bg-secondary)]";
   const selectedActivity = selectedDate ? byDate.get(selectedDate) : null;
   const selectedLabel = selectedDate
     ? new Date(`${selectedDate}T00:00:00`).toLocaleDateString("zh-CN", {
@@ -478,7 +489,7 @@ function ActivityCalendar({
                             current === cellDate ? null : cellDate,
                           )
                         }
-                        className={`aspect-square w-full rounded-[2px] ${(item?.count || 0) > 0 ? "bg-[var(--accent)]" : "bg-[var(--bg-secondary)]"} ${selected ? "ring-2 ring-[var(--accent)] ring-offset-1" : ""}`}
+                        className={`aspect-square w-full rounded-[2px] ${activityColor(item?.count || 0)} ${selected ? "ring-2 ring-[#216e39] ring-offset-1" : ""}`}
                       />
                     );
                   })}
@@ -521,7 +532,15 @@ function ActivityCalendar({
           <i className="h-2.5 w-2.5 rounded-sm bg-[var(--bg-secondary)]" />无
         </span>
         <span className="inline-flex items-center gap-1">
-          <i className="h-2.5 w-2.5 rounded-sm bg-[var(--accent)]" />有活动
+          <span>少</span>
+          {activityHeatmapColors.map((color) => (
+            <i
+              key={color}
+              className={`h-2.5 w-2.5 rounded-sm ${color}`}
+              aria-hidden="true"
+            />
+          ))}
+          <span>多</span>
         </span>
       </div>
     </div>
