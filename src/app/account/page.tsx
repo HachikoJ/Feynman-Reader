@@ -397,14 +397,7 @@ function ActivityCalendar({
 }) {
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const byDate = new Map(days.map((day) => [day.date, day]));
-  const maxCount = Math.max(1, ...days.map((day) => day.count));
   const weeks = activityWeeks(endDate);
-  const intensity = (count: number): string => {
-    if (!count) return "bg-[var(--bg-secondary)]";
-    if (count / maxCount <= 0.25) return "bg-[var(--accent)]/25";
-    if (count / maxCount <= 0.6) return "bg-[var(--accent)]/50";
-    return "bg-[var(--accent)]";
-  };
   const total = days.reduce((sum, day) => sum + day.count, 0);
   const selectedActivity = selectedDate ? byDate.get(selectedDate) : null;
   const selectedLabel = selectedDate
@@ -485,7 +478,7 @@ function ActivityCalendar({
                             current === cellDate ? null : cellDate,
                           )
                         }
-                        className={`aspect-square w-full rounded-[2px] ${intensity(item?.count || 0)} ${selected ? "ring-2 ring-[var(--accent)] ring-offset-1" : ""}`}
+                        className={`aspect-square w-full rounded-[2px] ${(item?.count || 0) > 0 ? "bg-[var(--accent)]" : "bg-[var(--bg-secondary)]"} ${selected ? "ring-2 ring-[var(--accent)] ring-offset-1" : ""}`}
                       />
                     );
                   })}
@@ -528,13 +521,7 @@ function ActivityCalendar({
           <i className="h-2.5 w-2.5 rounded-sm bg-[var(--bg-secondary)]" />无
         </span>
         <span className="inline-flex items-center gap-1">
-          <i className="h-2.5 w-2.5 rounded-sm bg-[var(--accent)]/25" />少
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <i className="h-2.5 w-2.5 rounded-sm bg-[var(--accent)]/50" />中
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <i className="h-2.5 w-2.5 rounded-sm bg-[var(--accent)]" />多
+          <i className="h-2.5 w-2.5 rounded-sm bg-[var(--accent)]" />有活动
         </span>
       </div>
     </div>
