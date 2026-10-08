@@ -37,6 +37,18 @@ describe('AI request guard', () => {
     expect(validateAiRequest(payload({ messages: [{ role: 'user', content: [{ type: 'text', text: 'safe' }] }] }), 'tokendance')).toMatchObject({ model: 'deepseek-v4-flash-0731' })
   })
 
+  it.each(['tokendance', 'deepseek'] as const)('preserves disabled thinking for %s', provider => {
+    const model = provider === 'deepseek' ? 'deepseek-v4-flash' : 'deepseek-v4-flash-0731'
+    expect(validateAiRequest(payload({ model, thinking: { type: 'disabled' } }), provider))
+      .toMatchObject({ model, thinking: { type: 'disabled' }, stream: false })
+  })
+
+  it.each([null, 'disabled', [], {}, { type: 'enabled' }, { type: 'disabled', budget_tokens: 1000 }])(
+    'rejects invalid or unsupported thinking settings: %p', thinking => {
+      expect(validateAiRequest(payload({ thinking }), 'tokendance')).toMatchObject({ status: 400 })
+    }
+  )
+
   it('limits concurrent user requests and releases the slot', () => {
     const valid = validateAiRequest(payload(), 'tokendance')
     if ('status' in valid) throw new Error('test payload must be valid')

@@ -300,6 +300,14 @@ AI route 成为有明确 schema、模型白名单、token 上限、并发限制�
 - 验证：`npm test -- --runInBand src/app/api/ai/chat/completions/__tests__/route.test.ts src/lib/server/__tests__/aiRequestGuard.test.ts`，2 suites / 7 tests 通过；`npm run lint -- --quiet` 和 `NODE_ENV=production npm run build` 通过。
 - 结果：满足本任务验收标准，可标记为已完成。当前部署为单 PM2 fork；若未来扩容为多实例，需将限流桶迁移到共享存储后再扩容。
 
+**生产回归修复（2026-10-08）**
+
+- 故障：用户反馈 AI 深度分析、费曼小助手返回 `400 AI 请求包含不支持的参数。`。公共客户端 `src/lib/deepseek.ts:withDeepSeekDefaults()` 为所有请求加入 `thinking: { type: 'disabled' }`，T-06 的 `src/lib/server/aiRequestGuard.ts:validateAiRequest()` 白名单遗漏该字段，导致合法请求在调用上游前全部失败。上一轮“合法请求可用”的验收不充分：route 测试使用手写 payload，没有覆盖公共构造器生成的请求。
+- 修复：白名单增加 `thinking`，仅接受并转发 `{ type: 'disabled' }`；拒绝 enabled、其他类型和额外嵌套参数。保留模型、消息、token、流式、未知字段、额度和并发限制。
+- 回归证据：修改前，公共构造器生成的深度分析/小助手请求在 route 测试中均返回 400；两个 provider 的 disabled thinking guard 测试也失败（共 4 个测试失败）。修改后这 4 个测试通过，另覆盖 6 个非法 thinking 形态；针对 guard、route、deepseek 的 3 suites / 59 tests 通过。
+- 验证命令：`npm test -- --runInBand src/lib/server/__tests__/aiRequestGuard.test.ts src/app/api/ai/chat/completions/__tests__/route.test.ts src/lib/__tests__/deepseek.test.ts`；`npm test -- --runInBand`（98 suites / 854 tests）；`npx tsc --noEmit`；`npx eslint src/lib/server/aiRequestGuard.ts src/lib/server/__tests__/aiRequestGuard.test.ts src/app/api/ai/chat/completions/__tests__/route.test.ts`；`NODE_ENV=production npm run build`；`git diff --check`，均通过。
+- 发布验收：待本次授权范围内的远程 `deploy.sh` 完成后追加版本和探针结果。回滚点为发布前目录 `20261005070635-v0.4.6-0b483382428a`；回滚到它会恢复已知 AI 400 故障，应优先保留此兼容修复。
+
 ---
 
 ### T-07 — P1：远程 PostgreSQL 强制校验证书

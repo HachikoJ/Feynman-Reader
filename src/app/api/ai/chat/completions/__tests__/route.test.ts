@@ -11,14 +11,39 @@ jest.mock('@/lib/server/persistence', () => ({
   isPersistenceUnavailable: jest.fn(() => false),
 }))
 jest.mock('@/lib/server/sessionUser', () => ({ sessionUserId: jest.fn(async () => 'user-1') }))
+jest.mock('@/lib/store', () => ({ getSettings: jest.fn(() => ({ aiProvider: 'tokendance' })), addAIUsageRecord: jest.fn() }))
 
 import { POST } from '../route'
 import { resetAiRequestLimitsForTests } from '@/lib/server/aiRequestGuard'
+import { withDeepSeekDefaults } from '@/lib/deepseek'
 
 describe('AI completion proxy', () => {
   beforeEach(() => {
     mockCompletionCreate.mockReset()
     resetAiRequestLimitsForTests()
+  })
+
+  it.each([
+    ['deep analysis', { temperature: 0.7, max_tokens: 2000 }],
+    ['Feynman assistant', { temperature: 0.6 }],
+  ] as const)('accepts the actual client request defaults for %s', async (_feature, options) => {
+    const completion = { choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }
+    mockCompletionCreate.mockResolvedValue(completion)
+    const payload = withDeepSeekDefaults({
+      messages: [{ role: 'user' as const, content: 'Explain Feynman learning.' }],
+      ...options,
+    }, 'tokendance')
+    const response = await POST(new Request('https://reader.deline.top/api/ai/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }))
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(completion)
+    expect(mockCompletionCreate).toHaveBeenCalledTimes(1)
+    expect(mockCompletionCreate).toHaveBeenCalledWith({
+      ...payload, stream: false, max_tokens: 'max_tokens' in options ? options.max_tokens : 2000,
+    })
   })
 
   it('retries TokenDance JSON requests without unsupported response_format', async () => {

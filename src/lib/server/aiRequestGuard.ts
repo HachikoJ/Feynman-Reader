@@ -25,6 +25,7 @@ export type ValidatedAiRequest = {
   presence_penalty?: number
   frequency_penalty?: number
   response_format?: { type: 'json_object' }
+  thinking?: { type: 'disabled' }
 }
 
 export type GuardFailure = { status: 400 | 413; message: string }
@@ -53,8 +54,19 @@ function numeric(value: unknown, min: number, max: number): number | null {
 export function validateAiRequest(payload: unknown, provider: 'tokendance' | 'deepseek'): ValidatedAiRequest | GuardFailure {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { status: 400, message: 'AI 请求格式无效。' }
   const raw = payload as Record<string, unknown>
-  const allowedKeys = new Set(['model', 'messages', 'stream', 'max_tokens', 'temperature', 'top_p', 'presence_penalty', 'frequency_penalty', 'response_format'])
+  const allowedKeys = new Set(['model', 'messages', 'stream', 'max_tokens', 'temperature', 'top_p', 'presence_penalty', 'frequency_penalty', 'response_format', 'thinking'])
   if (Object.keys(raw).some(key => !allowedKeys.has(key))) return { status: 400, message: 'AI 请求包含不支持的参数。' }
+  // The shared client defaults disable model thinking for every AI feature.
+  // Preserve that contract without opening arbitrary provider extensions.
+  let thinking: { type: 'disabled' } | undefined
+  if (raw.thinking !== undefined) {
+    if (!raw.thinking || typeof raw.thinking !== 'object' || Array.isArray(raw.thinking)
+      || (raw.thinking as Record<string, unknown>).type !== 'disabled'
+      || Object.keys(raw.thinking).some(key => key !== 'type')) {
+      return { status: 400, message: 'thinking 参数无效。' }
+    }
+    thinking = { type: 'disabled' }
+  }
   if (raw.stream === true) return { status: 400, message: '暂不支持流式请求。' }
   if (raw.stream !== undefined && raw.stream !== false) return { status: 400, message: 'stream 参数无效。' }
   const models = provider === 'deepseek' ? OFFICIAL_DEEPSEEK_MODELS : TOKENDANCE_MODELS
@@ -91,7 +103,7 @@ export function validateAiRequest(payload: unknown, provider: 'tokendance' | 'de
     if (!raw.response_format || typeof raw.response_format !== 'object' || (raw.response_format as { type?: unknown }).type !== 'json_object') return { status: 400, message: 'response_format 参数无效。' }
     responseFormat = { type: 'json_object' }
   }
-  return { model, messages, stream: false, max_tokens: maxTokens, ...optional, ...(responseFormat ? { response_format: responseFormat } : {}) }
+  return { model, messages, stream: false, max_tokens: maxTokens, ...optional, ...(responseFormat ? { response_format: responseFormat } : {}), ...(thinking ? { thinking } : {}) }
 }
 
 type UsageBucket = { windowStartedAt: number; requests: number; inFlight: number; dayStartedAt: number; tokens: number }
