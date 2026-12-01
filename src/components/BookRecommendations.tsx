@@ -435,18 +435,18 @@ export default function BookRecommendations({
         <LoadingQuotes lang={lang} quotes={quotes} />
       ) : (
         <>
-          <div className="flex items-center justify-between mb-4">
-            <div>
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
               <h3 className="flex items-center gap-2 text-xl font-bold">
                 <AppIcon name="bookOpen" tone="violet" size={22} />{lang === 'zh' ? '相关推荐' : 'Related Recommendations'}
               </h3>
-              <p className="text-sm text-[var(--text-secondary)] mt-1">
+              <p className="mt-1 text-sm text-[var(--text-secondary)]">
                 {lang === 'zh'
-                  ? '恭喜完成学习！这里有一些相关书籍推荐，帮助你继续深入探索'
-                  : 'Congratulations! Here are some related books to continue your journey'}
+                  ? '按同作者著作、相关主题经典与进阶阅读路径生成，可随时重新推荐'
+                  : 'Curated across same-author works, related classics, and a reading path — regenerate anytime'}
               </p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex shrink-0 gap-2">
               {recommendations && (
                 <button
                   onClick={generateRecommendations}
@@ -470,26 +470,8 @@ export default function BookRecommendations({
           </div>
 
           {errorMessage && (
-            <div role="alert" className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-400">
+            <div role="alert" className="mb-4 rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-4 py-3 text-sm text-[var(--status-danger-fg)]">
               {errorMessage}
-            </div>
-          )}
-
-          {recommendations && (
-            <div className="mb-6 p-5 bg-yellow-500/10 border-2 border-yellow-500/40 rounded-xl">
-              <div className="flex items-start gap-3">
-                <AppIcon name="lightbulb" tone="amber" size={24} />
-                <div className="flex-1">
-                  <h4 className="flex items-center gap-2 font-bold text-[var(--text-primary)] text-base mb-2">
-                    <AppIcon name="pin" tone="amber" size={17} />{lang === 'zh' ? '推荐说明' : 'About Recommendations'}
-                  </h4>
-                  <p className="text-[var(--text-primary)] text-sm leading-relaxed">
-                    {lang === 'zh'
-                      ? '推荐基于固定逻辑生成：① 同作者的其他著作 ② 相关主题的经典书籍 ③ 进阶阅读路径。如果当前推荐不符合预期，可以点击右上角“重新推荐”按钮获取不同的书籍建议。'
-                      : 'Recommendations follow a fixed logic: ① More by same author ② Related classics ③ Reading path. Use Regenerate above for different suggestions if needed.'}
-                  </p>
-                </div>
-              </div>
             </div>
           )}
 
@@ -522,7 +504,7 @@ export default function BookRecommendations({
                         disabled={isBookAdded(recBook) || isBookAdding(recBook)}
                         className={`inline-flex min-h-9 flex-shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 text-sm ${
                           isBookAdded(recBook) || isBookAdding(recBook)
-                            ? 'cursor-not-allowed border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                            ? 'cursor-not-allowed border border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-fg)]'
                             : 'btn-secondary'
                         }`}
                       >
@@ -581,7 +563,7 @@ export default function BookRecommendations({
                               disabled={isBookAdded(recBook) || isBookAdding(recBook)}
                               className={`inline-flex min-h-9 flex-shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 text-sm ${
                                 isBookAdded(recBook) || isBookAdding(recBook)
-                                  ? 'cursor-not-allowed border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                                  ? 'cursor-not-allowed border border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-fg)]'
                                   : 'btn-secondary'
                               }`}
                             >
@@ -617,7 +599,7 @@ export default function BookRecommendations({
                 {recommendations.readingPath.map((path, idx) => (
                   <div key={idx} className="bg-[var(--bg-secondary)] rounded-lg p-4">
                     <div className="flex items-start gap-3">
-                      <div className="flex-shrink-0 w-8 h-8 rounded-full bg-[var(--accent)] text-white flex items-center justify-center font-bold">
+                      <div className="flex-shrink-0 w-8 h-8 rounded-full bg-[var(--accent)] text-[var(--mac-on-accent)] flex items-center justify-center font-bold">
                         {idx + 1}
                       </div>
                       <div className="flex-1">
@@ -641,7 +623,7 @@ export default function BookRecommendations({
                             disabled={isBookAdded(path.book) || isBookAdding(path.book)}
                             className={`inline-flex min-h-9 flex-shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 text-sm ${
                               isBookAdded(path.book) || isBookAdding(path.book)
-                                ? 'cursor-not-allowed border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                                ? 'cursor-not-allowed border border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-fg)]'
                                 : 'btn-secondary'
                             }`}
                           >

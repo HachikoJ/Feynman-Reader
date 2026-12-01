@@ -22,9 +22,8 @@ import {
   MAX_HIGHLIGHT_QUOTE_CHARS
 } from '@/lib/readerSections'
 import {
+  applyDomAnnotations,
   buildBookmarkSnippet,
-  buildHighlightRanges,
-  buildTextSegments,
   DEFAULT_HIGHLIGHT_COLOR,
   findTermRanges,
   isHighlightColor,
@@ -32,9 +31,9 @@ import {
   MAX_SEARCH_TERM_LENGTH,
   normalizeNoteTags,
   scanDocumentMatches,
-  type SearchMatch,
-  type TextSegment
+  type SearchMatch
 } from '@/lib/readerAnnotations'
+import { SUPPORTED_FILE_TYPES } from '@/lib/document-parser'
 import { scanMarkdownHeadings } from '@/lib/markdownSyntax'
 import AppIcon from './AppIcon'
 import HighlightColorPicker, { HIGHLIGHT_DOT_CLASSES } from './HighlightColorPicker'
@@ -96,6 +95,8 @@ interface Props {
   /** 阅读进度写入后的回调，用于同步书架与后续 AI 上下文。 */
   onProgressSaved?: () => void
   onPracticeSelection?: (selection: QuickPracticeSelection) => void
+  /** 为无原文书籍直接导入电子书文件的回调。 */
+  onImportDocument?: (file: File) => Promise<boolean>
 }
 
 type ReaderTheme = 'light' | 'paper' | 'dark'
@@ -151,32 +152,6 @@ const TOC_RENDER_LIMIT = 600
 const MAX_HIGHLIGHT_NOTE_CHARS = 2000
 const MAX_BOOKMARK_LABEL_CHARS = 200
 const NOTICE_DURATION = 2600
-
-function escapeReaderHtml(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-}
-
-/**
- * Preserve the parser's Markdown-like structure while injecting trusted markers
- * for saved highlights and search results. Splitting on newlines prevents a
- * multi-paragraph highlight from swallowing Markdown block boundaries.
- */
-function buildAnnotatedReaderMarkdown(segments: TextSegment[], activeSearchOffset: number | null): string {
-  return segments.map(segment => {
-    if (segment.kind === 'plain') return segment.text
-    return segment.text.split(/(\n)/).map(part => {
-      if (part === '\n' || !part) return part
-      const safeText = escapeReaderHtml(part)
-      if (segment.kind === 'highlight' && segment.record) {
-        const id = encodeURIComponent(segment.record.id)
-        const color = isHighlightColor(segment.record.color) ? segment.record.color : DEFAULT_HIGHLIGHT_COLOR
-        return `<mark data-reader-highlight="${id}" data-highlight-id="${id}" data-reader-color="${color}" role="button" tabindex="0">${safeText}</mark>`
-      }
-      const active = activeSearchOffset !== null && segment.offset === activeSearchOffset ? ' data-reader-search-active="true"' : ''
-      return `<mark data-reader-search="${segment.offset ?? ''}"${active}>${safeText}</mark>`
-    }).join('')
-  }).join('')
-}
 
 function closestTextOffset(source: string, selected: string, approximateOffset: number): number {
   let best = source.indexOf(selected)
@@ -321,7 +296,8 @@ export default function BookReader({
   focusChapterIndex,
   focusOffset,
   onProgressSaved,
-  onPracticeSelection
+  onPracticeSelection,
+  onImportDocument
 }: Props) {
   const zh = lang === 'zh'
   const content = book.documentContent ?? ''
@@ -358,6 +334,8 @@ export default function BookReader({
   const [searchKeyword, setSearchKeyword] = useState('')
   const [searchMatches, setSearchMatches] = useState<SearchMatch[]>([])
   const [activeMatchOffset, setActiveMatchOffset] = useState<number | null>(null)
+  const [pendingScrollTarget, setPendingScrollTarget] = useState<{ type: 'search'; offset: number } | { type: 'highlight'; id: string } | null>(null)
+  const [importingDocument, setImportingDocument] = useState(false)
   /** 当前已越过正文顶部阈值的最后一个标题偏移，用于目录当前项高亮。 */
   const [activeHeadingOffset, setActiveHeadingOffset] = useState<number | null>(null)
   /** 目录点击后待滚动到的全书标题偏移；跨分节时先切节，渲染出标题锚点后再滚动。 */
@@ -373,6 +351,7 @@ export default function BookReader({
   const readerBodyRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const importFileInputRef = useRef<HTMLInputElement>(null)
   const noticeTimerRef = useRef<number | null>(null)
   const progressCallbackRef = useRef(onProgressSaved)
   const restoredProgressRef = useRef<string | null>(null)
@@ -547,19 +526,28 @@ export default function BookReader({
     return active >= 0 ? active : 0
   }, [activeHeadingOffset, flatTocItems, sectionIndex, sections])
 
-  const highlightRanges = useMemo(
-    () => buildHighlightRanges(body, highlights, { bodyStart }),
-    [body, highlights, bodyStart]
-  )
   const searchRanges = useMemo(
     () => (searchKeyword ? findTermRanges(body, searchKeyword) : []),
     [body, searchKeyword]
   )
-  const segments = useMemo(
-    () => buildTextSegments(body, highlightRanges, searchRanges, bodyStart),
-    [body, highlightRanges, searchRanges, bodyStart]
+  const searchOffsets = useMemo(
+    () => searchRanges.map(range => bodyStart + range.start),
+    [bodyStart, searchRanges]
   )
-  const annotatedMarkdown = useMemo(() => buildAnnotatedReaderMarkdown(segments, activeMatchOffset), [activeMatchOffset, segments])
+
+  // Post-render DOM annotation: wraps matched text nodes with <mark> after Markdown
+  // & KaTeX have rendered, then restores original Text nodes cleanly before reconciliation.
+  useLayoutEffect(() => {
+    const container = readerBodyRef.current
+    if (!container) return
+    return applyDomAnnotations(container, {
+      highlights,
+      bodyStart,
+      searchKeyword,
+      searchOffsets,
+      activeSearchOffset: activeMatchOffset
+    })
+  }, [activeMatchOffset, body, bodyStart, highlights, searchKeyword, searchOffsets, sectionIndex])
 
   // 同一帧同步分节进度、工具栏材质和目录高亮，持久化仍以分节为单位。
   useEffect(() => {
@@ -603,7 +591,7 @@ export default function BookReader({
       observer?.disconnect()
       if (frame) window.cancelAnimationFrame(frame)
     }
-  }, [annotatedMarkdown, fontSize, headingOffsets, sectionIndex])
+  }, [body, fontSize, headingOffsets, sectionIndex])
 
   const currentSectionBookmark = useMemo(
     () => (section ? bookmarks.find(item => item.offset >= section.start && item.offset < section.end) ?? null : null),
@@ -635,8 +623,8 @@ export default function BookReader({
     }
   }, [sections.length])
 
-  const goToOffset = useCallback((offset: number) => {
-    goToSection(findSectionIndexForOffset(sections, offset))
+  const goToOffset = useCallback((offset: number, resetScroll = true) => {
+    goToSection(findSectionIndexForOffset(sections, offset), resetScroll)
   }, [goToSection, sections])
 
   /** 目录跳转：章节切到对应分节，标题再滚动到带同偏移锚点的标题节点。 */
@@ -661,6 +649,24 @@ export default function BookReader({
     })
     return () => window.cancelAnimationFrame(frame)
   }, [pendingHeadingOffset, sectionIndex, sections])
+
+  useEffect(() => {
+    if (!pendingScrollTarget || typeof window === 'undefined') return
+    const frame = window.requestAnimationFrame(() => {
+      const container = readerBodyRef.current
+      if (!container) return
+      const target = pendingScrollTarget.type === 'search'
+        ? (container.querySelector<HTMLElement>('[data-reader-search-active="true"]')
+          || container.querySelector<HTMLElement>(`[data-reader-search="${pendingScrollTarget.offset}"]`))
+        : container.querySelector<HTMLElement>(`[data-highlight-id="${encodeURIComponent(pendingScrollTarget.id)}"]`)
+      if (target && typeof target.scrollIntoView === 'function') {
+        const behavior = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+        target.scrollIntoView({ behavior, block: 'center' })
+      }
+      setPendingScrollTarget(null)
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [pendingScrollTarget, sectionIndex, activeMatchOffset, highlights])
 
   const goPrevious = useCallback(() => goToSection(sectionIndex - 1), [goToSection, sectionIndex])
   const goNext = useCallback(() => goToSection(sectionIndex + 1), [goToSection, sectionIndex])
@@ -695,6 +701,12 @@ export default function BookReader({
       if (event.defaultPrevented || event.isComposing) return
       const target = event.target instanceof HTMLElement ? event.target : null
       if (target?.closest('[role="dialog"]') && !panelRef.current?.contains(target)) return
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        openPanel('search')
+        window.requestAnimationFrame(() => searchInputRef.current?.focus({ preventScroll: true }))
+        return
+      }
       if (event.key === 'Escape' && (showPanel || selection || markEditor)) {
         event.preventDefault()
         setSelection(null)
@@ -720,11 +732,12 @@ export default function BookReader({
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [closePanel, compactPanel, goNext, goPrevious, markEditor, selection, showPanel])
+  }, [closePanel, compactPanel, goNext, goPrevious, markEditor, openPanel, selection, showPanel])
 
   useEffect(() => {
     if (!showPanel) return
     const handlePointerDown = (event: PointerEvent) => {
+      if (window.matchMedia?.('(min-width: 1280px)').matches) return
       const target = event.target as Node
       if (panelRef.current?.contains(target) || toolbarRef.current?.contains(target)) return
       closePanel(compactPanel)
@@ -733,10 +746,9 @@ export default function BookReader({
     return () => document.removeEventListener('pointerdown', handlePointerDown)
   }, [closePanel, compactPanel, showPanel])
 
-  // 快捷选区随原文消失；正在写的笔记保留在浮层中。
+  // 快捷选区随原文滚动消失；正在编辑的划线或笔记保留在浮层中，避免丢失草稿。
   useEffect(() => {
     const handleScroll = () => {
-      setMarkEditor(null)
       if (!noteComposerOpen) setSelection(null)
     }
     window.addEventListener('scroll', handleScroll, { passive: true })
@@ -857,10 +869,31 @@ export default function BookReader({
     clearSelection()
   }
 
+  // 触屏设备拖动手柄调整选区时不会再次触发 touchend，通过防抖 selectionchange 同步浮层位置。
+  useEffect(() => {
+    if (typeof window === 'undefined' || noteComposerOpen || markEditor) return
+    const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window
+    if (!isCoarsePointer) return
+    let timer: number | null = null
+    const handleSelectionChange = () => {
+      if (timer !== null) window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        timer = null
+        captureSelection()
+      }, 180)
+    }
+    document.addEventListener('selectionchange', handleSelectionChange)
+    return () => {
+      document.removeEventListener('selectionchange', handleSelectionChange)
+      if (timer !== null) window.clearTimeout(timer)
+    }
+  }, [captureSelection, markEditor, noteComposerOpen])
+
   const copySelectedText = async () => {
     if (!selection) return
     try {
       await navigator.clipboard.writeText(selection.text)
+      showNotice('success', zh ? '已复制到剪贴板。' : 'Copied to clipboard.')
     } catch {
       showNotice('error', zh ? '复制失败，请重试。' : 'Copy failed. Please try again.')
     }
@@ -1011,21 +1044,56 @@ export default function BookReader({
     setSearchMatches(keyword ? scanDocumentMatches(content, keyword) : [])
   }
 
-  const jumpToMatch = (match: SearchMatch) => {
+  const isWideDesktop = () => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(min-width: 1280px)').matches)
+
+  const jumpToMatch = (match: SearchMatch, keepPanel = isWideDesktop()) => {
     setActiveMatchOffset(match.offset)
-    goToOffset(match.offset)
-    closePanel()
+    setPendingScrollTarget({ type: 'search', offset: match.offset })
+    goToOffset(match.offset, false)
+    if (!keepPanel) closePanel()
+  }
+
+  const activeSearchMatchIndex = useMemo(
+    () => (activeMatchOffset === null ? -1 : searchMatches.findIndex(match => match.offset === activeMatchOffset)),
+    [activeMatchOffset, searchMatches]
+  )
+
+  const stepSearchMatch = (delta: 1 | -1) => {
+    if (searchMatches.length === 0) return
+    const nextIndex = activeSearchMatchIndex < 0
+      ? (delta > 0 ? 0 : searchMatches.length - 1)
+      : (activeSearchMatchIndex + delta + searchMatches.length) % searchMatches.length
+    jumpToMatch(searchMatches[nextIndex], true)
   }
 
   const jumpToHighlight = (record: NoteRecord) => {
+    setPendingScrollTarget({ type: 'highlight', id: record.id })
     if (typeof record.offset === 'number' && Number.isFinite(record.offset)) {
-      goToOffset(record.offset)
+      goToOffset(record.offset, false)
     } else if (typeof record.chapterIndex === 'number' && record.chapterIndex >= 0) {
       const target = sections.findIndex(item => item.chapterIndex === record.chapterIndex)
-      if (target >= 0) goToSection(target)
+      if (target >= 0) goToSection(target, false)
     }
     setHighlightEdit(null)
-    closePanel()
+    if (!isWideDesktop()) closePanel()
+  }
+
+  const handleEmptyImportFile = async (file?: File) => {
+    if (!file || !onImportDocument || importingDocument) return
+    setImportingDocument(true)
+    try {
+      const ok = await onImportDocument(file)
+      if (ok) {
+        showNotice('success', zh ? '电子书原文已导入，现在可以直接阅读与划线。' : 'Source text imported. You can now read and highlight here.')
+      } else {
+        showNotice('error', zh ? '未能导入该文件，请确认格式后重试。' : 'Could not import this file. Check its format and try again.')
+      }
+    } catch {
+      showNotice('error', zh ? '导入电子书原文失败，请重试。' : 'Importing source text failed. Please try again.')
+    } finally {
+      setImportingDocument(false)
+      if (importFileInputRef.current) importFileInputRef.current.value = ''
+    }
   }
 
   if (sections.length === 0 || !section) {
@@ -1035,9 +1103,40 @@ export default function BookReader({
         <h3 className="mb-2 text-lg font-bold">{zh ? '这本书还没有可阅读的原文' : 'No readable text yet'}</h3>
         <p className="mx-auto max-w-xl text-sm text-[var(--text-secondary)]">
           {zh
-            ? '回到书架，点击「添加书籍」并选择导入 EPUB、MOBI、AZW3、FB2、PDF、DOC、DOCX、HTML、RTF、TXT 或 Markdown 文件，就能在这里直接阅读原文、划线、写笔记并添加书签。手工创建的书籍不会自动拥有原文。'
-            : 'Go back to the library, choose “Add Book,” and import an EPUB, MOBI, AZW3, FB2, PDF, DOC, DOCX, HTML, RTF, TXT, or Markdown file to read, highlight, annotate, and bookmark it here. Manually created books do not contain source text.'}
+            ? '导入 EPUB、MOBI、AZW3、FB2、PDF、DOC、DOCX、HTML、RTF、TXT 或 Markdown 文件，即可在这里直接阅读原文、划线、写笔记并添加书签。'
+            : 'Import an EPUB, MOBI, AZW3, FB2, PDF, DOC, DOCX, HTML, RTF, TXT, or Markdown file to read, highlight, annotate, and bookmark it here.'}
         </p>
+        {onImportDocument && (
+          <div className="mt-5 flex justify-center">
+            <input
+              ref={importFileInputRef}
+              type="file"
+              hidden
+              accept={SUPPORTED_FILE_TYPES.join(',')}
+              onChange={event => void handleEmptyImportFile(event.target.files?.[0])}
+            />
+            <button
+              type="button"
+              onClick={() => importFileInputRef.current?.click()}
+              disabled={importingDocument}
+              className="btn-primary min-h-11 gap-2 px-5 disabled:opacity-50"
+            >
+              <AppIcon name="download" size={17} />
+              {importingDocument
+                ? (zh ? '正在解析原文…' : 'Importing source…')
+                : (zh ? '导入电子书原文' : 'Import e-book source')}
+            </button>
+          </div>
+        )}
+        {notice && (
+          <p
+            className={styles.readerToast}
+            data-tone={notice.tone}
+            role={notice.tone === 'error' ? 'alert' : 'status'}
+          >
+            {notice.text}
+          </p>
+        )}
       </div>
     )
   }
@@ -1211,7 +1310,7 @@ export default function BookReader({
             }}
           >
             <MarkdownRenderer
-              content={annotatedMarkdown}
+              content={body}
               className="reader-structured-markdown"
               lang={lang}
               headingOffsetBase={headingOffsetBase}
@@ -1234,7 +1333,7 @@ export default function BookReader({
             role="dialog"
             aria-modal={compactPanel || undefined}
             aria-label={zh ? '目录与笔记' : 'Contents and annotations'}
-            className={`${styles.readerPanel} mac-glass`}
+            className={styles.readerPanel}
           >
             <div className={styles.panelHeader}>
               {panelTabs.map(tab => (
@@ -1268,7 +1367,7 @@ export default function BookReader({
                         type="button"
                         onClick={() => {
                           goToTocItem(item.sectionIndex, item.offset)
-                          closePanel()
+                          if (!isWideDesktop()) closePanel()
                         }}
                         aria-current={index === activeTocIndex ? 'location' : undefined}
                         style={{ paddingLeft: `${12 + Math.min(item.depth, 5) * 14}px` }}
@@ -1321,7 +1420,7 @@ export default function BookReader({
                               aria-pressed={tagFilter === tag}
                               className={`rounded-full px-2 py-0.5 text-xs transition ${
                                 tagFilter === tag
-                                  ? 'bg-[var(--accent)] text-white'
+                                  ? 'bg-[var(--accent)] text-[var(--mac-on-accent,#fff)]'
                                   : 'bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                               }`}
                             >
@@ -1556,18 +1655,48 @@ export default function BookReader({
                         </p>
                       ) : (
                         <>
-                          <p className="mb-2 px-1 text-xs text-[var(--text-secondary)]">
-                            {zh
-                              ? `找到 ${searchMatches.length} 处${searchMatches.length >= MAX_SEARCH_MATCHES ? `（仅显示前 ${MAX_SEARCH_MATCHES} 处）` : ''}`
-                              : `${searchMatches.length} match${searchMatches.length > 1 ? 'es' : ''}${searchMatches.length >= MAX_SEARCH_MATCHES ? ` (first ${MAX_SEARCH_MATCHES} shown)` : ''}`}
-                          </p>
+                          <div className="mb-2 flex items-center justify-between gap-2 px-1">
+                            <p className="text-xs text-[var(--text-secondary)]">
+                              {zh
+                                ? `找到 ${searchMatches.length} 处${searchMatches.length >= MAX_SEARCH_MATCHES ? `（仅显示前 ${MAX_SEARCH_MATCHES} 处）` : ''}`
+                                : `${searchMatches.length} match${searchMatches.length > 1 ? 'es' : ''}${searchMatches.length >= MAX_SEARCH_MATCHES ? ` (first ${MAX_SEARCH_MATCHES} shown)` : ''}`}
+                            </p>
+                            <div className="flex items-center gap-1" role="group" aria-label={zh ? '切换匹配项' : 'Step through matches'}>
+                              <span className="text-xs tabular-nums text-[var(--text-secondary)]">
+                                {activeSearchMatchIndex >= 0 ? activeSearchMatchIndex + 1 : 0}/{searchMatches.length}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => stepSearchMatch(-1)}
+                                className="icon-button h-7 w-7"
+                                aria-label={zh ? '上一处匹配' : 'Previous match'}
+                                data-tip={zh ? '上一处匹配' : 'Previous match'}
+                              >
+                                <AppIcon name="chevronLeft" size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => stepSearchMatch(1)}
+                                className="icon-button h-7 w-7"
+                                aria-label={zh ? '下一处匹配' : 'Next match'}
+                                data-tip={zh ? '下一处匹配' : 'Next match'}
+                              >
+                                <AppIcon name="chevronRight" size={14} />
+                              </button>
+                            </div>
+                          </div>
                           <ul className="space-y-1">
                             {searchMatches.map(match => (
                               <li key={match.offset}>
                                 <button
                                   type="button"
                                   onClick={() => jumpToMatch(match)}
-                                  className="w-full rounded-lg px-2 py-2 text-left text-xs hover:bg-[var(--bg-secondary)]"
+                                  aria-current={match.offset === activeMatchOffset ? 'true' : undefined}
+                                  className={`w-full rounded-lg px-2 py-2 text-left text-xs ${
+                                    match.offset === activeMatchOffset
+                                      ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
+                                      : 'hover:bg-[var(--bg-secondary)]'
+                                  }`}
                                 >
                                   {match.snippet}
                                 </button>
@@ -1761,12 +1890,21 @@ export default function BookReader({
       )}
 
       {notice && (
-        <p
-          className={`mt-3 text-sm ${notice.tone === 'error' ? 'text-red-500' : 'text-emerald-600 dark:text-emerald-400'}`}
+        <div
+          className={styles.readerToast}
+          data-tone={notice.tone}
           role={notice.tone === 'error' ? 'alert' : 'status'}
         >
-          {notice.text}
-        </p>
+          <span>{notice.text}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="icon-button h-6 w-6 shrink-0"
+            aria-label={zh ? '关闭提示' : 'Dismiss notice'}
+          >
+            <AppIcon name="close" size={13} />
+          </button>
+        </div>
       )}
 
       <div className={styles.sectionFooter}>

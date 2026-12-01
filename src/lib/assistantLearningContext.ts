@@ -26,6 +26,32 @@ export interface LearningRecordMatch extends LearningRecordEntry {
 const MAX_CONTEXT_CHARS = 28_000
 const MAX_MATCHES = 10
 
+const PHASE_LABELS: Record<string, { zh: string; en: string }> = {
+  background: { zh: '背景探索', en: 'Background' },
+  overview: { zh: '全书概览', en: 'Overview' },
+  deepDive: { zh: '深度拆解', en: 'Deep Dive' },
+  critical: { zh: '辩证思考', en: 'Critical Thinking' },
+  reception: { zh: '历史评价', en: 'Reception' },
+  synthesis: { zh: '融会贯通', en: 'Synthesis' }
+}
+
+export function getLocalizedPhaseLabel(phaseId: string, lang: 'zh' | 'en' = 'zh'): string {
+  return PHASE_LABELS[phaseId]?.[lang] || phaseId
+}
+
+function getLocalizedRecordLabel(entryValue: LearningRecordEntry, lang: 'zh' | 'en'): string {
+  if (lang === 'zh') return entryValue.label
+  if (entryValue.kind === 'phase' && entryValue.source.phaseId) {
+    return `${getLocalizedPhaseLabel(entryValue.source.phaseId, 'en')} analysis`
+  }
+  if (entryValue.kind === 'note') return entryValue.label === '教学笔记' ? 'teaching note' : 'reading note'
+  if (entryValue.kind === 'bookmark') return entryValue.label === '阅读书签' ? 'reading bookmark' : entryValue.label
+  if (entryValue.kind === 'practice') return 'Feynman practice'
+  if (entryValue.kind === 'recommendation') return 'recommendations'
+  if (entryValue.kind === 'question') return entryValue.label.replace(/\s*的角色提问$/, ' Q&A')
+  return entryValue.label
+}
+
 function trim(value: string, max: number): string {
   const normalized = value.trim()
   return normalized.length <= max ? normalized : `${normalized.slice(0, max)}…`
@@ -73,7 +99,8 @@ function questionEntries(book: Book, record: QAPracticeRecord): LearningRecordEn
 
 function allEntries(book: Book): LearningRecordEntry[] {
   const notes = (book.noteRecords || []).flatMap((note: NoteRecord) => {
-    const value = entry(book, 'note', note.type === 'teaching' ? '教学笔记' : '读书笔记', `笔记：${note.content}${note.aiReview ? `\nAI 点评：${note.aiReview}` : ''}${note.phaseId ? `\n关联阶段：${note.phaseId}` : ''}`, note.createdAt, { recordId: note.id })
+    const phaseLabel = note.phaseId ? getLocalizedPhaseLabel(note.phaseId, 'zh') : ''
+    const value = entry(book, 'note', note.type === 'teaching' ? '教学笔记' : '读书笔记', `笔记：${note.content}${note.aiReview ? `\nAI 点评：${note.aiReview}` : ''}${phaseLabel ? `\n关联阶段：${phaseLabel}` : ''}`, note.createdAt, { recordId: note.id })
     return value ? [value] : []
   })
   const bookmarks = (book.bookmarks || []).flatMap(bookmark => {
@@ -90,7 +117,7 @@ function allEntries(book: Book): LearningRecordEntry[] {
   })
   const phases = Object.entries(book.responses || {}).flatMap(([phase, content]) => {
     if (!isAssistantSourcePhaseId(phase)) return []
-    const value = entry(book, 'phase', `阶段分析：${phase}`, content, book.updatedAt, { phaseId: phase })
+    const value = entry(book, 'phase', `阶段分析：${getLocalizedPhaseLabel(phase, 'zh')}`, content, book.updatedAt, { phaseId: phase })
     return value ? [value] : []
   })
   const practices = (book.practiceRecords || []).flatMap((record: PracticeRecord) => {
@@ -212,6 +239,7 @@ export function buildFeynmanNudge(books: Book[], lang: 'zh' | 'en'): string {
     ? '欢迎回来。今天可以选一本书，用自己的话讲清一个概念；讲不清的地方，就是下一轮学习的起点。'
     : 'Welcome back. Pick one idea and explain it in your own words; whatever feels unclear is your next learning starting point.'
   const date = new Date(selected.record.createdAt).toLocaleDateString(lang === 'zh' ? 'zh-CN' : 'en-US')
-  if (lang === 'zh') return `根据你的学习记录：你在 ${date} 做过《${selected.book.name}》的${selected.record.label}。费曼学习法的下一步不是重读全部内容，而是再次复述并找出卡住的地方。今天建议从这条记录开始，我可以帮你逐句追问、对照原点评并安排一次短复习。`
-  return `From your learning history: on ${date}, you worked on ${selected.record.label} in ${selected.book.name}. The next Feynman step is not rereading everything, but explaining it again and finding the exact point that still feels unclear. I can ask follow-up questions, compare the earlier review, and plan a short refresher.`
+  const recordLabel = getLocalizedRecordLabel(selected.record, lang)
+  if (lang === 'zh') return `根据你的学习记录：你在 ${date} 做过《${selected.book.name}》的${recordLabel}。费曼学习法的下一步不是重读全部内容，而是再次复述并找出卡住的地方。今天建议从这条记录开始，我可以帮你逐句追问、对照原点评并安排一次短复习。`
+  return `From your learning history: on ${date}, you worked on ${recordLabel} in ${selected.book.name}. The next Feynman step is not rereading everything, but explaining it again and finding the exact point that still feels unclear. I can ask follow-up questions, compare the earlier review, and plan a short refresher.`
 }

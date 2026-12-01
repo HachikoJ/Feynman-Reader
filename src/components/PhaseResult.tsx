@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { Language } from '@/lib/i18n'
 import MarkdownRenderer from './MarkdownRenderer'
 import AppIcon from './AppIcon'
@@ -23,7 +23,9 @@ interface Section {
   isKeyPoint: boolean
 }
 
-export default function PhaseResult({ content, lang, documentContent, onExpandAll, onQuoteSelected, selectionSource }: Props) {
+export default function PhaseResult({ content, lang, documentContent, onExpandAll: _onExpandAll, onQuoteSelected, selectionSource }: Props) {
+  const baseId = useId()
+
   const parseContent = (text: string): Section[] => {
     const sections: Section[] = []
     const lines = text.split('\n')
@@ -45,7 +47,7 @@ export default function PhaseResult({ content, lang, documentContent, onExpandAl
         currentContent.push(line)
       }
     }
-    
+
     if (currentTitle) {
       sections.push({
         title: currentTitle,
@@ -66,7 +68,7 @@ export default function PhaseResult({ content, lang, documentContent, onExpandAl
   }
 
   const sections = useMemo(() => parseContent(content), [content, lang])
-  
+
   // 初始化：只展开核心要点
   const getInitialExpandedState = () => {
     const initial: Record<number, boolean> = {}
@@ -75,7 +77,7 @@ export default function PhaseResult({ content, lang, documentContent, onExpandAl
     })
     return initial
   }
-  
+
   const [expandedSections, setExpandedSections] = useState<Record<number, boolean>>(getInitialExpandedState)
 
   const toggleSection = (idx: number) => {
@@ -86,7 +88,6 @@ export default function PhaseResult({ content, lang, documentContent, onExpandAl
     const all: Record<number, boolean> = {}
     sections.forEach((_, idx) => { all[idx] = true })
     setExpandedSections(all)
-    onExpandAll?.()
   }
 
   const collapseAll = () => {
@@ -101,6 +102,7 @@ export default function PhaseResult({ content, lang, documentContent, onExpandAl
     <div className="space-y-4">
       {sections.map((section, idx) => {
         const isExpanded = expandedSections[idx] ?? false
+        const panelId = `${baseId}-section-${idx}`
 
         return (
           <div
@@ -111,36 +113,37 @@ export default function PhaseResult({ content, lang, documentContent, onExpandAl
                 : 'bg-[var(--bg-secondary)] border border-[var(--border)]'
             }`}
           >
-            <div className={`flex items-center ${
+            <div className={`flex items-center gap-1 ${
               section.isKeyPoint ? 'hover:bg-[var(--accent)]/10' : 'hover:bg-[var(--border)]/30'
             }`}>
               <button
                 type="button"
                 onClick={() => toggleSection(idx)}
-                className="min-w-0 flex-1 flex items-center gap-3 p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]/50"
+                aria-expanded={isExpanded}
+                aria-controls={panelId}
+                className="min-w-0 flex-1 flex items-center justify-between gap-3 p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]/50"
               >
-                {section.isKeyPoint && (
-                  <span className="flex items-center justify-center w-9 h-9 rounded-full bg-[var(--accent)] text-white text-lg shadow-sm shadow-[var(--accent)]/30">
-                    <AppIcon name="lightbulb" size={19} />
+                <span className="min-w-0 flex items-center gap-3">
+                  {section.isKeyPoint && (
+                    <span className="flex shrink-0 items-center justify-center w-9 h-9 rounded-full bg-[var(--accent)] text-[var(--mac-on-accent)] text-lg shadow-sm shadow-[var(--accent)]/30">
+                      <AppIcon name="lightbulb" size={19} />
+                    </span>
+                  )}
+                  <span className={`min-w-0 font-semibold ${section.isKeyPoint ? 'text-[var(--accent)] text-lg' : 'text-[var(--text-primary)]'}`}>
+                    {section.title}
                   </span>
-                )}
-                <span className={`min-w-0 font-semibold ${section.isKeyPoint ? 'text-[var(--accent)] text-lg' : 'text-[var(--text-primary)]'}`}>
-                  {section.title}
                 </span>
+                <AppIcon name="chevronDown" tone="muted" size={17} className={`shrink-0 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} />
               </button>
-              {isExpanded && <CopyContentButton content={section.content} lang={lang} />}
-              <button
-                type="button"
-                onClick={() => toggleSection(idx)}
-                className="mr-2 inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/50"
-                aria-label={lang === 'zh' ? (isExpanded ? '收起内容' : '展开内容') : (isExpanded ? 'Collapse content' : 'Expand content')}
-              >
-                <AppIcon name="chevronDown" tone="muted" size={17} className={`transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} />
-              </button>
+              {isExpanded && (
+                <div className="pr-2 shrink-0">
+                  <CopyContentButton content={section.content} lang={lang} />
+                </div>
+              )}
             </div>
 
             {isExpanded && (
-              <div className={`px-5 pb-5 ${section.isKeyPoint ? 'px-6' : ''}`}>
+              <div id={panelId} className={`px-5 pb-5 ${section.isKeyPoint ? 'px-6' : ''}`}>
                 {section.isKeyPoint && (
                   <div className="mb-4 h-px bg-[var(--accent)]/20" />
                 )}
@@ -161,11 +164,11 @@ export default function PhaseResult({ content, lang, documentContent, onExpandAl
 
       {sections.length > 1 && (
         <div className="flex justify-center gap-4 pt-2">
-          <button onClick={expandAll} className="inline-flex min-h-11 items-center rounded-lg px-2 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--accent)]">
+          <button type="button" onClick={expandAll} className="inline-flex min-h-11 items-center rounded-lg px-2 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--accent)]">
             <span className="inline-flex items-center gap-1.5"><AppIcon name="bookOpen" size={15} />{lang === 'zh' ? '展开全部' : 'Expand All'}</span>
           </button>
           <span className="text-[var(--border)]">|</span>
-          <button onClick={collapseAll} className="inline-flex min-h-11 items-center rounded-lg px-2 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--accent)]">
+          <button type="button" onClick={collapseAll} className="inline-flex min-h-11 items-center rounded-lg px-2 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--accent)]">
             <span className="inline-flex items-center gap-1.5"><AppIcon name="bookMarked" size={15} />{lang === 'zh' ? '收起全部' : 'Collapse All'}</span>
           </button>
         </div>

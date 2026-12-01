@@ -44,5 +44,47 @@ describe('ScoreTrendChart', () => {
     expect(points[0]).toHaveStyle({ left: '4%' })
     expect(points[1]).toHaveStyle({ left: '96%' })
     expect(latestLabel).toHaveTextContent('82')
+    expect(screen.getByTestId('pass-threshold-line')).toBeInTheDocument()
+  })
+
+  it('handles 0-score attempts and single-point charts without NaN or duplicate labels', () => {
+    const { container } = render(
+      <ScoreTrendChart
+        records={[
+          {
+            id: 'qa-zero',
+            bookId: 'book-1',
+            type: 'qa',
+            timestamp: 1,
+            scores: { overall: 0 },
+            passed: false
+          }
+        ]}
+        lang="zh"
+      />
+    )
+
+    expect(screen.getAllByTestId('score-point')).toHaveLength(1)
+    expect(screen.getByTestId('latest-score-label')).toHaveTextContent('0')
+    expect(screen.getAllByText('第1次')).toHaveLength(1)
+    expect(screen.getByTestId('score-trend-plot').querySelectorAll('svg path')).toHaveLength(0)
+    expect(container.textContent).not.toContain('NaN')
+  })
+
+  it('omits 3-dimension sub-score breakdown for Q&A records without sub-scores', () => {
+    render(
+      <ScoreTrendChart
+        records={[
+          { id: 'qa-1', bookId: 'book-1', type: 'qa', timestamp: 1, scores: { overall: 50 }, passed: false },
+          { id: 'qa-2', bookId: 'book-1', type: 'qa', timestamp: 2, scores: { overall: 80 }, passed: true }
+        ]}
+        lang="zh"
+      />
+    )
+
+    expect(screen.queryByTitle('准确度')).not.toBeInTheDocument()
+    expect(screen.queryByTitle('完整度')).not.toBeInTheDocument()
+    expect(screen.queryByTitle('清晰度')).not.toBeInTheDocument()
+    expect(screen.getByText('上升趋势')).toBeInTheDocument()
   })
 })

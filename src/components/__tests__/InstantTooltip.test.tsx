@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 
+import '@testing-library/jest-dom'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import InstantTooltip from '../InstantTooltip'
 
@@ -18,86 +19,106 @@ function renderAnchors() {
 }
 
 describe('InstantTooltip', () => {
-  afterEach(() => {
-    Reflect.deleteProperty(document, 'elementFromPoint')
+  beforeEach(() => {
+    jest.useFakeTimers()
   })
 
-  it('shows the tooltip immediately on hover and swaps it between anchors', () => {
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  it('shows the tooltip after a 350ms hover delay, binds aria-describedby, and swaps cleanly between anchors', () => {
     const { anchor, second } = renderAnchors()
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
 
     fireEvent.pointerOver(anchor, { pointerType: 'mouse' })
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    act(() => {
+      jest.advanceTimersByTime(350)
+    })
 
     const tooltip = screen.getByRole('tooltip')
     expect(tooltip).toHaveTextContent('即时提示')
     expect(tooltip.parentElement).toBe(document.body)
+    expect(anchor).toHaveAttribute('aria-describedby', tooltip.id)
 
-    fireEvent.pointerMove(second, { pointerType: 'mouse' })
+    fireEvent.pointerOver(second, { pointerType: 'mouse' })
     expect(screen.getByRole('tooltip')).toHaveTextContent('第二个提示')
+    expect(second).toHaveAttribute('aria-describedby', tooltip.id)
+    expect(anchor).not.toHaveAttribute('aria-describedby')
   })
 
   it('hides the tooltip when the pointer leaves the anchor or Escape is pressed', () => {
     const { anchor } = renderAnchors()
 
     fireEvent.pointerOver(anchor, { pointerType: 'mouse' })
+    act(() => {
+      jest.advanceTimersByTime(350)
+    })
     expect(screen.getByRole('tooltip')).toBeInTheDocument()
-    fireEvent.pointerMove(document.body, { pointerType: 'mouse' })
+
+    fireEvent.pointerOut(anchor, { pointerType: 'mouse', relatedTarget: document.body })
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    expect(anchor).not.toHaveAttribute('aria-describedby')
 
     fireEvent.pointerOver(anchor, { pointerType: 'mouse' })
+    act(() => {
+      jest.advanceTimersByTime(350)
+    })
     expect(screen.getByRole('tooltip')).toBeInTheDocument()
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
   })
 
-  it('shows the tooltip on keyboard focus', () => {
+  it('shows the tooltip immediately on keyboard focus', () => {
     const { anchor } = renderAnchors()
 
     act(() => anchor.focus())
     fireEvent.focusIn(anchor)
 
-    expect(screen.getByRole('tooltip')).toHaveTextContent('即时提示')
+    const tooltip = screen.getByRole('tooltip')
+    expect(tooltip).toHaveTextContent('即时提示')
+    expect(anchor).toHaveAttribute('aria-describedby', tooltip.id)
   })
 
-  it('keeps the tooltip hidden after a click until the pointer moves away', () => {
+  it('keeps the tooltip hidden after a click until the pointer leaves and re-enters', () => {
     const { anchor } = renderAnchors()
 
     fireEvent.pointerOver(anchor, { pointerType: 'mouse' })
+    act(() => {
+      jest.advanceTimersByTime(350)
+    })
     expect(screen.getByRole('tooltip')).toBeInTheDocument()
 
     fireEvent.pointerDown(anchor, { pointerType: 'mouse' })
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
 
-    fireEvent.pointerMove(anchor, { pointerType: 'mouse' })
+    fireEvent.pointerOver(anchor, { pointerType: 'mouse' })
+    act(() => {
+      jest.advanceTimersByTime(350)
+    })
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
 
-    fireEvent.pointerMove(document.body, { pointerType: 'mouse' })
-    fireEvent.pointerMove(anchor, { pointerType: 'mouse' })
+    fireEvent.pointerOut(anchor, { pointerType: 'mouse', relatedTarget: document.body })
+    fireEvent.pointerOver(anchor, { pointerType: 'mouse' })
+    act(() => {
+      jest.advanceTimersByTime(350)
+    })
     expect(screen.getByRole('tooltip')).toHaveTextContent('即时提示')
   })
 
-  it('reveals anchors that swallow pointer events through hit testing', () => {
-    render(
-      <>
-        <InstantTooltip />
-        <div data-testid="toolbar">
-          <button type="button" disabled data-tip="已禁用提示">已禁用</button>
-        </div>
-      </>
-    )
-    const disabled = screen.getByRole('button', { name: '已禁用' })
-    Object.defineProperty(document, 'elementFromPoint', {
-      configurable: true,
-      writable: true,
-      value: jest.fn(() => disabled),
-    })
+  it('cancels a pending hover tooltip when the pointer leaves before 350ms', () => {
+    const { anchor } = renderAnchors()
 
-    fireEvent.pointerMove(screen.getByTestId('toolbar'), {
-      pointerType: 'mouse',
-      clientX: 40,
-      clientY: 40,
+    fireEvent.pointerOver(anchor, { pointerType: 'mouse' })
+    act(() => {
+      jest.advanceTimersByTime(200)
     })
-
-    expect(screen.getByRole('tooltip')).toHaveTextContent('已禁用提示')
+    fireEvent.pointerOut(anchor, { pointerType: 'mouse', relatedTarget: document.body })
+    act(() => {
+      jest.advanceTimersByTime(200)
+    })
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
   })
 })

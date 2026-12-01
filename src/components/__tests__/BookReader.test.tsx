@@ -424,4 +424,62 @@ describe('BookReader search', () => {
     fireEvent.click(within(input.closest('form') as HTMLFormElement).getByRole('button', { name: '检索' }))
     expect(await screen.findByText('没有找到「不存在的内容」。')).toBeInTheDocument()
   })
+
+  it('renders Markdown bold and links intact when a highlight overlaps inline formatting', () => {
+    const markdown = '普通 **加粗词** 和 [链接文本](https://example.com) 的段落。'
+    renderReader(createBook({
+      documentContent: markdown,
+      chapters: undefined,
+      bookmarks: [],
+      noteRecords: [{
+        ...highlight,
+        id: 'note-md',
+        quote: '普通 加粗词 和 链接文本',
+        offset: 0,
+      }]
+    }))
+
+    expect(screen.getByText('加粗词').closest('strong')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '链接文本' })).toHaveAttribute('href', 'https://example.com')
+    expect(screen.queryByText(/\*\*/)).not.toBeInTheDocument()
+    const marks = document.querySelectorAll('mark[data-highlight-id="note-md"]')
+    expect(marks.length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('keeps the mark editor open on scroll and supports Cmd+F and 1/N search stepping', async () => {
+    renderReader(createBook({
+      documentContent: '第一章 认知革命\n\n故事一和故事二都在这一节里。',
+      chapters: [{ title: '第一章 认知革命', start: 0, length: '第一章 认知革命\n\n故事一和故事二都在这一节里。'.length }],
+      noteRecords: [{ ...highlight, quote: '故事一', offset: 9 }]
+    }))
+
+    fireEvent.click(screen.getByText('故事一', { selector: 'mark' }))
+    expect(screen.getByPlaceholderText('这段原文对你的意义（可留空）')).toBeInTheDocument()
+    fireEvent.scroll(window)
+    expect(screen.getByPlaceholderText('这段原文对你的意义（可留空）')).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'f', metaKey: true })
+    const input = screen.getByLabelText('检索关键词')
+    fireEvent.change(input, { target: { value: '故事' } })
+    fireEvent.click(within(input.closest('form') as HTMLFormElement).getByRole('button', { name: '检索' }))
+
+    expect(await screen.findByText('找到 2 处')).toBeInTheDocument()
+    expect(screen.getByText('0/2')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '下一处匹配' }))
+    expect(screen.getByText('1/2')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '下一处匹配' }))
+    expect(screen.getByText('2/2')).toBeInTheDocument()
+  })
+
+  it('renders an import CTA in the empty state when onImportDocument is provided', () => {
+    render(
+      <BookReader
+        book={createBook({ documentContent: undefined, chapters: undefined, bookmarks: [], noteRecords: [] })}
+        lang="zh"
+        {...createHandlers()}
+        onImportDocument={jest.fn().mockResolvedValue(true)}
+      />
+    )
+    expect(screen.getByRole('button', { name: '导入电子书原文' })).toBeInTheDocument()
+  })
 })

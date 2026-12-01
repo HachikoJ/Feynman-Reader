@@ -1,11 +1,62 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { ExternalLink, LogIn, RefreshCw } from 'lucide-react'
 import { accountLoginHref, getAccount, getMigrationState, isLocalAuthBypassEnabled, isWatchaOAuthEnabled, migrateLocalData, type AccountUser, type MigrationState } from '@/lib/accountClient'
 import { clearMigratedLocalData, dismissLocalMigrationNotice, inspectLocalMigration, type LocalMigrationSnapshot } from '@/lib/accountMigration'
 import { initializeStore } from '@/lib/store'
 import WatchaLogo from './WatchaLogo'
+import { keepTaskDialogFocus, useTaskDialogFocus } from './useTaskDialogFocus'
+
+function LoginPromptModal({
+  message,
+  loginHref,
+  serviceUnavailable,
+  onClose,
+}: {
+  message: string
+  loginHref: string
+  serviceUnavailable: boolean
+  onClose: () => void
+}) {
+  const dialogRef = useRef<HTMLElement>(null)
+  useTaskDialogFocus(dialogRef)
+  return (
+    <div className="modal-overlay z-[100]" onClick={onClose}>
+      <section
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="login-required-title"
+        tabIndex={-1}
+        className="card mac-dialog w-[min(92vw,28rem)] p-6"
+        onClick={event => event.stopPropagation()}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            event.stopPropagation()
+            onClose()
+            return
+          }
+          keepTaskDialogFocus(event)
+        }}
+      >
+        <div className="flex items-start gap-3">
+          {isWatchaOAuthEnabled() ? <WatchaLogo size={36} className="mt-0.5" /> : <span className="mt-0.5 rounded-full bg-[var(--accent)]/12 p-2 text-[var(--accent)]"><LogIn size={19} aria-hidden="true" /></span>}
+          <div className="min-w-0">
+            <h2 id="login-required-title" className="text-lg font-semibold">需要登录</h2>
+            <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">{message}</p>
+          </div>
+        </div>
+        {serviceUnavailable && <p role="alert" className="mt-3 text-sm text-[var(--status-warning-fg)]">账号服务暂时不可用，请稍后重试。</p>}
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" className="btn-secondary min-h-10 px-4" onClick={onClose}>稍后</button>
+          <a href={loginHref} className="btn-primary inline-flex min-h-10 items-center gap-2 px-4">{isWatchaOAuthEnabled() ? '前往登录' : '用户名密码登录'} <ExternalLink size={16} aria-hidden="true" /></a>
+        </div>
+      </section>
+    </div>
+  )
+}
 
 interface Props {
   children: React.ReactNode
@@ -145,27 +196,17 @@ export default function AuthGuard({ children }: Props) {
           >
             不再提醒（保留本机数据）
           </button>
-          {migrationError && <p role="alert" className="mt-3 text-sm text-red-600">{migrationError} 本机数据未删除，可以重试。</p>}
+          {migrationError && <p role="alert" className="mt-3 text-sm text-[var(--status-danger-fg)]">{migrationError} 本机数据未删除，可以重试。</p>}
         </section>
       </main>
       ) : children}
       {loginPrompt && !localOnlyMode && (
-        <div className="modal-overlay z-[100]" role="dialog" aria-modal="true" aria-labelledby="login-required-title" onClick={() => setLoginPrompt(null)}>
-          <section className="card w-[min(92vw,28rem)] p-6" onClick={event => event.stopPropagation()}>
-            <div className="flex items-start gap-3">
-              {isWatchaOAuthEnabled() ? <WatchaLogo size={36} className="mt-0.5" /> : <span className="mt-0.5 rounded-full bg-[var(--accent)]/12 p-2 text-[var(--accent)]"><LogIn size={19} aria-hidden="true" /></span>}
-              <div className="min-w-0">
-                <h2 id="login-required-title" className="text-lg font-semibold">需要登录</h2>
-                <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">{loginPrompt.message}</p>
-              </div>
-            </div>
-            {serviceUnavailable && <p role="alert" className="mt-3 text-sm text-amber-600">账号服务暂时不可用，请稍后重试。</p>}
-            <div className="mt-5 flex justify-end gap-2">
-              <button type="button" className="btn-secondary min-h-10 px-4" onClick={() => setLoginPrompt(null)}>稍后</button>
-              <a href={loginHref} className="btn-primary inline-flex min-h-10 items-center gap-2 px-4">{isWatchaOAuthEnabled() ? '前往登录' : '用户名密码登录'} <ExternalLink size={16} aria-hidden="true" /></a>
-            </div>
-          </section>
-        </div>
+        <LoginPromptModal
+          message={loginPrompt.message}
+          loginHref={loginHref}
+          serviceUnavailable={serviceUnavailable}
+          onClose={() => setLoginPrompt(null)}
+        />
       )}
     </AccountAccessContext.Provider>
   )

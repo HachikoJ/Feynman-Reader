@@ -3,8 +3,10 @@
 import { useState, useEffect, useRef, type CSSProperties } from 'react'
 import type OpenAI from 'openai'
 import { logger } from '@/lib/logger'
-import { Book, BookAnalysisTask, BookBookmark, NoteRecord, AppSettings, addQuoteFromSelection, updateBook, addPracticeRecord, deletePracticeRecord, flushPendingStoreWrites, getBook, isQAPracticeRecordComplete, reloadBookFromPersistence } from '@/lib/store'
+import { Book, BookAnalysisTask, BookBookmark, BookChapter, HighlightColor, NoteRecord, AppSettings, addQuoteFromSelection, updateBook, addPracticeRecord, deletePracticeRecord, flushPendingStoreWrites, getBook, isQAPracticeRecordComplete, reloadBookFromPersistence } from '@/lib/store'
 import { createLocalId } from '@/lib/localId'
+import { showAppConfirm } from '@/lib/appDialog'
+import { parseDocument } from '@/lib/document-parser'
 import { Language, t } from '@/lib/i18n'
 import { LEARNING_PHASES, generateSystemPrompt, generatePhasePrompt, generateReviewPrompt, normalizeReadingEvidence } from '@/lib/feynman-prompts'
 import { AI_CONTEXT_LIMIT_EXCEEDED, AI_DATA_CONSENT_REQUIRED, AI_OUTPUT_INCOMPLETE, chat, chatJson, createDeepSeekClient, generateBookMetadata, isDeepSeekAuthenticationError, parsePracticeEvaluation } from '@/lib/deepseek'
@@ -35,7 +37,8 @@ import {
 } from '@/lib/learningProgress'
 import { MAX_AI_ANSWER_LENGTH, MAX_BOOKMARKS_PER_BOOK, MAX_NOTE_LENGTH } from '@/lib/dataLimits'
 import { DEFAULT_HIGHLIGHT_COLOR, normalizeNoteTags } from '@/lib/readerAnnotations'
-import { colorLabel, HIGHLIGHT_DOT_CLASSES } from './HighlightColorPicker'
+import HighlightColorPicker, { colorLabel, HIGHLIGHT_DOT_CLASSES } from './HighlightColorPicker'
+import ScoringCriteriaDisplay from './ScoringCriteriaDisplay'
 import AppIcon, { AppIconName, AppIconTone } from './AppIcon'
 import { buildMissingBookMetadataUpdates, needsBookMetadataEnrichment } from '@/lib/bookMetadata'
 import BookListManager from './BookListManager'
@@ -163,7 +166,10 @@ function aiTaskErrorMessage(error: unknown, lang: Language): string | null {
 export default function ReadingView({ book: initialBook, apiKey, lang, quotes = [], sourceTarget, onBack, onOpenSettings, onQuoteAdded }: Props) {
   const { isAuthenticated, requestLogin } = useAccountAccess()
   const [book, setBook] = useState(initialBook)
-  const [activeTab, setActiveTab] = useState<TabType>('phase')
+  const defaultTab: TabType = Boolean(initialBook.documentContent?.trim()) && Object.keys(initialBook.responses || {}).length === 0
+    ? 'reader'
+    : 'phase'
+  const [activeTab, setActiveTab] = useState<TabType>(defaultTab)
   const [currentPhase, setCurrentPhase] = useState(
     getInitialPhaseIndex(
       initialBook.currentPhase,
@@ -186,6 +192,9 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
   const [savingProgress, setSavingProgress] = useState(false)
   const [noteRecords, setNoteRecords] = useState<NoteRecord[]>(initialBook.noteRecords || [])
   const [newNote, setNewNote] = useState('')
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null)
+  const [editingNoteContent, setEditingNoteContent] = useState('')
+  const [editingNoteColor, setEditingNoteColor] = useState<HighlightColor>(DEFAULT_HIGHLIGHT_COLOR)
   const [noteSaving, setNoteSaving] = useState(false)
   const [noteError, setNoteError] = useState<string | null>(null)
   const [bookmarkSaving, setBookmarkSaving] = useState(false)
@@ -252,7 +261,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
       new URLSearchParams(window.location.search).get('bookId') === book.id
     const initialTab = hasCurrentReadingState && currentState?.readingTab && validTabs.includes(currentState.readingTab)
       ? currentState.readingTab
-      : 'phase'
+      : defaultTab
     const initialPhase = hasCurrentReadingState && typeof currentState?.readingPhase === 'number'
       ? Math.max(0, Math.min(LEARNING_PHASES.length - 1, currentState.readingPhase))
       : currentPhase
@@ -852,6 +861,14 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
       return
     }
     if (practiceDeletionIdsRef.current.has(recordId)) return
+    const confirmed = await showAppConfirm({
+      title: lang === 'zh' ? '删除实践记录' : 'Delete practice record',
+      message: lang === 'zh' ? '确定删除这条费曼实践记录吗？删除后无法撤销。' : 'Delete this Feynman practice record? This cannot be undone.',
+      confirmText: lang === 'zh' ? '删除' : 'Delete',
+      cancelText: lang === 'zh' ? '取消' : 'Cancel',
+      tone: 'danger'
+    })
+    if (!confirmed) return
     practiceDeletionIdsRef.current.add(recordId)
     setPracticeError(null)
     try {
@@ -1057,12 +1074,53 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
   /** 「我的笔记」里的书签删除入口，带动写入状态，避免重复点击。 */
   const handleBookmarkDeleteFromNotes = async (id: string) => {
     if (bookmarkSaving) return
+    const confirmed = await showAppConfirm({
+      title: lang === 'zh' ? '删除书签' : 'Delete bookmark',
+      message: lang === 'zh' ? '确定删除这个阅读书签吗？' : 'Delete this reading bookmark?',
+      confirmText: lang === 'zh' ? '删除' : 'Delete',
+      cancelText: lang === 'zh' ? '取消' : 'Cancel',
+      tone: 'danger'
+    })
+    if (!confirmed) return
     setBookmarkSaving(true)
     try {
       await handleReaderBookmarkDelete(id)
     } finally {
       setBookmarkSaving(false)
     }
+  }
+
+  /** 在无原文书籍的阅读页直接导入电子书文件，挂载原文与章节索引。 */
+  const handleImportBookDocument = async (file: File): Promise<boolean> => {
+    if (!isAuthenticated) {
+      requestLogin(lang === 'zh' ? '登录后才能导入电子书原文。' : 'Sign in to import source text.')
+      return false
+    }
+    const parsed = await parseDocument(file)
+    if (!parsed.content.trim()) return false
+    let chapters: BookChapter[] | undefined
+    if (parsed.chapters && parsed.chapters.length > 0) {
+      let cursor = 0
+      chapters = parsed.chapters.map(chapter => {
+        const block = `${chapter.title}\n\n${chapter.content}`
+        const entry: BookChapter = {
+          title: chapter.title,
+          start: cursor,
+          length: block.length,
+          ...(chapter.level ? { level: chapter.level } : {})
+        }
+        cursor += block.length + 2
+        return entry
+      })
+    }
+    updateBook(book.id, {
+      documentContent: parsed.content,
+      ...(chapters ? { chapters } : {})
+    })
+    await flushPendingStoreWrites()
+    const updatedBook = getBook(book.id)
+    if (updatedBook) setBook(updatedBook)
+    return true
   }
 
   const handleSaveNote = async () => {
@@ -1093,16 +1151,70 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
     if (saved) setNewNote('')
   }
 
+  const beginEditNote = (note: NoteRecord) => {
+    setEditingNoteId(note.id)
+    const noteBody = note.quote && note.content.trim() === note.quote.trim() ? '' : note.content
+    setEditingNoteContent(noteBody)
+    setEditingNoteColor(note.color || DEFAULT_HIGHLIGHT_COLOR)
+    setNoteError(null)
+  }
+
+  const cancelEditNote = () => {
+    setEditingNoteId(null)
+    setEditingNoteContent('')
+  }
+
+  const handleSaveEditNote = async (note: NoteRecord) => {
+    if (noteMutationInFlightRef.current) return
+    if (!isAuthenticated) {
+      requestLogin(lang === 'zh' ? '登录后才能修改笔记。' : 'Sign in to edit notes.')
+      return
+    }
+    const trimmed = editingNoteContent.trim()
+    if (!trimmed && !note.quote) {
+      setNoteError(lang === 'zh' ? '笔记内容不能为空。' : 'Note content cannot be empty.')
+      return
+    }
+    if (trimmed.length > MAX_NOTE_LENGTH) {
+      setNoteError(lang === 'zh'
+        ? `单条笔记不能超过 ${MAX_NOTE_LENGTH.toLocaleString()} 个字符。`
+        : `A note cannot exceed ${MAX_NOTE_LENGTH.toLocaleString()} characters.`)
+      return
+    }
+    const latestRecords = getBook(book.id)?.noteRecords || noteRecords
+    const nextRecords = latestRecords.map(record => {
+      if (record.id !== note.id) return record
+      return {
+        ...record,
+        content: trimmed || record.quote || record.content,
+        ...(record.quote || record.color ? { color: editingNoteColor } : {})
+      }
+    })
+    const saved = await persistNoteRecords(nextRecords, lang === 'zh'
+      ? '笔记更新失败，请稍后重试。'
+      : 'The note could not be updated. Please try again.')
+    if (saved) cancelEditNote()
+  }
+
   const handleDeleteNote = async (noteId: string) => {
     if (noteMutationInFlightRef.current) return
     if (!isAuthenticated) {
       requestLogin(lang === 'zh' ? '登录后才能删除笔记。' : 'Sign in to delete notes.')
       return
     }
+    const confirmed = await showAppConfirm({
+      title: lang === 'zh' ? '删除笔记' : 'Delete note',
+      message: lang === 'zh' ? '确定删除这条笔记或划线吗？删除后无法撤销。' : 'Delete this note or highlight? This cannot be undone.',
+      confirmText: lang === 'zh' ? '删除' : 'Delete',
+      cancelText: lang === 'zh' ? '取消' : 'Cancel',
+      tone: 'danger'
+    })
+    if (!confirmed) return
     const latestRecords = getBook(book.id)?.noteRecords || noteRecords
-    await persistNoteRecords(latestRecords.filter(record => record.id !== noteId), lang === 'zh'
+    const deleted = await persistNoteRecords(latestRecords.filter(record => record.id !== noteId), lang === 'zh'
       ? '笔记删除失败，原笔记已恢复。请稍后重试。'
       : 'The note could not be deleted and was restored. Please try again.')
+    if (deleted && editingNoteId === noteId) cancelEditNote()
   }
 
   const handleBookUpdate = () => {
@@ -1208,66 +1320,72 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
       saveLabel={lang === 'zh' ? '加入金句' : 'Save quote'}
     >
       <div data-reading-source-kind="book" data-reading-source-id={book.id}>
-      {/* Header */}
-      <div className={styles.bookHeader}>
-        <div className="min-w-0">
-          <h1 className={styles.bookTitle}>《{book.name}》</h1>
-          {book.isSample && (
-            <p className="mt-1 text-xs text-[var(--accent)]">
-              {lang === 'zh' ? '系统示例学习档案 · 不计入个人学习记录' : 'System sample learning record · separate from your personal records'}
-            </p>
-          )}
-          {metadataEnrichmentStatus === 'loading' && (
-            <p className="mt-1 inline-flex items-center gap-1.5 text-xs text-[var(--accent)]">
-              <AppIcon name="refresh" tone="blue" size={13} className="animate-spin" />
-              {lang === 'zh' ? '正在自动补全作者、简介和标签' : 'Completing author, summary, and tags'}
-            </p>
-          )}
-          {metadataEnrichmentStatus === 'error' && (
-            <p className="mt-1 inline-flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400">
-              <AppIcon name="alert" tone="amber" size={13} />
-              {lang === 'zh' ? '书籍信息自动补全未完成，可稍后重新进入或在书架编辑' : 'Book details were not completed; reopen the book later or edit them on the bookshelf'}
-            </p>
-          )}
-          {practiceComplete && book.bestScore > 0 && (
-            <p className="text-sm mt-1">
-              <span className="text-[var(--text-secondary)]">{t(lang, 'practice.bestScore')}: </span>
-              <span className={practiceComplete ? 'text-green-400' : 'text-yellow-400'}>{book.bestScore}分</span>
-              {practiceComplete && <span className="ml-2 inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400"><AppIcon name="success" size={15} /> {t(lang, 'practice.passed')}</span>}
-            </p>
-          )}
-        </div>
-        <div className={styles.bookActions}>
-          <button onClick={() => setShowBookOrganizer(true)} className="btn-secondary flex min-h-11 items-center gap-2 text-sm py-2">
-            <AppIcon name="bookMarked" tone="violet" size={17} />
-            {lang === 'zh' ? '整理' : 'Organize'}
-          </button>
-          <button onClick={onBack} className={`btn-secondary flex min-h-11 items-center gap-2 text-sm py-2 ${styles.bookBack}`}><AppIcon name="arrowLeft" size={17} />{t(lang, 'reading.changeBook')}</button>
-        </div>
-      </div>
-
-      <div
-        ref={readingTabsRef}
-        className={styles.modeSelector}
-        role="group"
-        aria-label={lang === 'zh' ? '阅读与学习' : 'Reading and learning'}
-        style={{ '--active-mode': readingModes.findIndex(mode => mode.key === activeTab) } as CSSProperties}
-      >
-        {readingModes.map(mode => (
-          <button
-            type="button"
-            key={mode.key}
-            data-testid={`reading-tab-${mode.key}`}
-            aria-label={mode[lang][0]}
-            aria-pressed={activeTab === mode.key}
-            onClick={() => handleTabChange(mode.key)}
-            className={styles.modeButton}
+      {/* Compact Sticky Reading Header */}
+      <div className={styles.readingHeader}>
+        <div className={styles.bookHeader}>
+          <div className={styles.bookTitleWrap}>
+            <h1 className={`${styles.bookTitle} truncate`} title={`《${book.name}》`}>《{book.name}》</h1>
+            {practiceComplete && book.bestScore > 0 && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--status-success-border,rgba(22,163,74,0.3))] bg-[var(--status-success-bg,rgba(22,163,74,0.1))] px-2 py-0.5 text-xs font-semibold text-[var(--status-success-fg,#15803d)]">
+                <AppIcon name="success" size={13} />
+                {book.bestScore}{lang === 'zh' ? '分' : ' pts'} · {t(lang, 'practice.passed')}
+              </span>
+            )}
+          </div>
+          <div
+            ref={readingTabsRef}
+            className={styles.modeSelector}
+            role="group"
+            aria-label={lang === 'zh' ? '阅读与学习' : 'Reading and learning'}
+            style={{ '--active-mode': readingModes.findIndex(mode => mode.key === activeTab) } as CSSProperties}
           >
-            <AppIcon name={mode.icon} size={17} className="hidden md:block" />
-            <span className="whitespace-nowrap sm:hidden">{mode[lang][1]}</span>
-            <span className="hidden whitespace-nowrap sm:inline">{mode[lang][0]}</span>
-          </button>
-        ))}
+            {readingModes.map(mode => (
+              <button
+                type="button"
+                key={mode.key}
+                data-testid={`reading-tab-${mode.key}`}
+                aria-label={mode[lang][0]}
+                aria-pressed={activeTab === mode.key}
+                onClick={() => handleTabChange(mode.key)}
+                className={styles.modeButton}
+              >
+                <AppIcon name={mode.icon} size={15} className="hidden lg:block" />
+                <span className="whitespace-nowrap sm:hidden">{mode[lang][1]}</span>
+                <span className="hidden whitespace-nowrap sm:inline">{mode[lang][0]}</span>
+              </button>
+            ))}
+          </div>
+          <div className={styles.bookActions}>
+            <button onClick={() => setShowBookOrganizer(true)} className="btn-secondary flex min-h-9 items-center gap-1.5 !px-3 !py-1.5 text-xs">
+              <AppIcon name="bookMarked" tone="violet" size={15} />
+              {lang === 'zh' ? '整理' : 'Organize'}
+            </button>
+            <button onClick={onBack} className={`btn-secondary flex min-h-9 items-center gap-1.5 !px-3 !py-1.5 text-xs ${styles.bookBack}`}>
+              <AppIcon name="arrowLeft" size={15} />{t(lang, 'reading.changeBook')}
+            </button>
+          </div>
+        </div>
+        {(book.isSample || metadataEnrichmentStatus !== 'idle') && (
+          <div className={styles.bookMetaStrip}>
+            {book.isSample && (
+              <span className="text-[var(--accent)]">
+                {lang === 'zh' ? '系统示例学习档案 · 不计入个人学习记录' : 'System sample learning record · separate from your personal records'}
+              </span>
+            )}
+            {metadataEnrichmentStatus === 'loading' && (
+              <span className="inline-flex items-center gap-1.5 text-[var(--accent)]">
+                <AppIcon name="refresh" tone="blue" size={13} className="animate-spin" />
+                {lang === 'zh' ? '正在自动补全作者、简介和标签' : 'Completing author, summary, and tags'}
+              </span>
+            )}
+            {metadataEnrichmentStatus === 'error' && (
+              <span className="inline-flex items-center gap-1.5 text-[var(--status-warning-fg,#b45309)]">
+                <AppIcon name="alert" tone="amber" size={13} />
+                {lang === 'zh' ? '书籍信息自动补全未完成，可稍后重新进入或在书架编辑' : 'Book details were not completed; reopen the book later or edit them on the bookshelf'}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Reader Tab：原文阅读 + 划线；这些记录可增强费曼练习，但不是前置条件。 */}
@@ -1287,6 +1405,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
             focusOffset={readerFocusOffset}
             onProgressSaved={handleBookUpdate}
             onPracticeSelection={selection => setQuickPractice({ selection })}
+            onImportDocument={handleImportBookDocument}
           />
         </div>
       )}
@@ -1327,7 +1446,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
           )}
 
           {visibleAnalysisError && (
-            <div role="alert" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-700 dark:text-red-300">
+            <div role="alert" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--status-danger-border,rgba(220,38,38,0.4))] bg-[var(--status-danger-bg,rgba(220,38,38,0.1))] p-4 text-sm text-[var(--status-danger-fg,#b91c1c)]">
               <span>{visibleAnalysisError}</span>
               <div className="flex gap-2">
                 {(missingApiKey || aiConsentRequired || apiKeyInvalid || visibleAnalysisError.includes('TokenDance')) && (
@@ -1347,8 +1466,8 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
           {/* 分析中显示金句 */}
           {analysisRunning && Object.keys(responses).length < LEARNING_PHASES.length && (
             <div className="card">
-              <div className="mb-6 p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-xl">
-                <p className="flex items-center justify-center gap-2 text-amber-700 dark:text-amber-400 text-sm font-medium text-center">
+              <div className="mb-6 p-4 bg-[var(--status-warning-bg,rgba(217,119,6,0.1))] border border-[var(--status-warning-border,rgba(217,119,6,0.3))] rounded-xl">
+                <p className="flex items-center justify-center gap-2 text-[var(--status-warning-fg,#b45309)] text-sm font-medium text-center">
                   <AppIcon name="alert" size={17} />{lang === 'zh'
                     ? '正在后台分析，可切换页面；返回后会自动恢复进度'
                     : 'Analysis is running in the background. You can switch pages and return to resume.'}
@@ -1392,7 +1511,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                         : `Phase ${idx + 1}: ${t(lang, `phases.${p.id}.title`)}`}
                       className={`flex min-w-0 min-h-[92px] flex-col items-center justify-start rounded-xl p-2.5 transition-all sm:p-3 ${
                         idx === currentPhase 
-                          ? 'bg-[var(--accent)] text-white scale-105' 
+                          ? 'bg-[var(--accent)] text-[var(--mac-on-accent,#fff)] scale-105' 
                           : responses[p.id]
                             ? 'bg-[var(--bg-secondary)] hover:bg-[var(--border)]' 
                             : 'bg-[var(--bg-secondary)] opacity-30 cursor-not-allowed'
@@ -1400,8 +1519,8 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                     >
                       <AppIcon name={phaseIconNames[p.id]} tone={idx === currentPhase ? 'inherit' : phaseIconTones[p.id]} size={22} className="mb-1" />
                       <span className="min-w-0 max-w-full break-words text-center text-xs leading-4">{t(lang, `phases.${p.id}.subtitle`)}</span>
-                      {responses[p.id] && isPhaseCompleted(idx, completedPhaseCount) && <AppIcon name="success" tone="green" size={14} className="mt-1" />}
-                      {responses[p.id] && !isPhaseCompleted(idx, completedPhaseCount) && <AppIcon name="circle" tone="amber" size={13} className="mt-1" />}
+                      {responses[p.id] && isPhaseCompleted(idx, completedPhaseCount) && <AppIcon name="success" tone={idx === currentPhase ? 'inherit' : 'green'} size={14} className="mt-1" />}
+                      {responses[p.id] && !isPhaseCompleted(idx, completedPhaseCount) && <AppIcon name="circle" tone={idx === currentPhase ? 'inherit' : 'amber'} size={13} className="mt-1" />}
                     </button>
                   ))}
                 </div>
@@ -1411,7 +1530,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                 
                 {analyzingInBackground && (
                   <div className="mt-4 text-center">
-                    <p className="inline-flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400">
+                    <p className="inline-flex items-center gap-1.5 text-xs text-[var(--status-warning-fg,#b45309)]">
                       <AppIcon name="refresh" tone="amber" size={14} className="animate-spin" />
                       {lang === 'zh' ? '后台分析中，你可以自由浏览已完成的阶段' : 'Analyzing in background, feel free to browse'}
                     </p>
@@ -1452,8 +1571,8 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                       {/* 每个阶段都显示完成按钮 */}
                       {isPhaseCompleted(currentPhase, completedPhaseCount) ? (
                         <div className="mt-6 space-y-3">
-                          <div className="text-center py-3 bg-green-500/10 border border-green-500/30 rounded-xl">
-                            <span className="inline-flex items-center gap-2 text-emerald-600 dark:text-emerald-400"><AppIcon name="success" size={17} />{lang === 'zh' ? '已完成此阶段' : 'Phase Completed'}</span>
+                          <div className="text-center py-3 bg-[var(--status-success-bg,rgba(22,163,74,0.1))] border border-[var(--status-success-border,rgba(22,163,74,0.3))] rounded-xl">
+                            <span className="inline-flex items-center gap-2 text-[var(--status-success-fg,#15803d)] font-medium"><AppIcon name="success" size={17} />{lang === 'zh' ? '已完成此阶段' : 'Phase Completed'}</span>
                           </div>
                           <button
                             type="button"
@@ -1549,10 +1668,10 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                       {lang === 'zh' ? '最高分' : 'Best Score'}
                     </div>
                   </div>
-                  <div className={`px-4 py-2 rounded-xl font-bold ${
+                  <div className={`px-4 py-2 rounded-xl font-bold border ${
                     Math.max(...practiceRecords.map(r => r.scores.overall)) >= 60
-                      ? 'bg-green-500 text-white'
-                      : 'bg-yellow-500 text-white'
+                      ? 'bg-[var(--status-success-bg,rgba(22,163,74,0.14))] text-[var(--status-success-fg,#15803d)] border-[var(--status-success-border,rgba(22,163,74,0.35))]'
+                      : 'bg-[var(--status-warning-bg,rgba(217,119,6,0.14))] text-[var(--status-warning-fg,#b45309)] border-[var(--status-warning-border,rgba(217,119,6,0.35))]'
                   }`}>
                     {Math.max(...practiceRecords.map(r => r.scores.overall)) >= 60
                       ? (lang === 'zh' ? '已通过' : 'Passed')
@@ -1609,9 +1728,9 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                       <div className="flex items-center justify-between">
                         <div>
                           {latestRecordPassed ? (
-                            <div className="text-3xl font-bold text-green-400 mb-1">{avgScore}</div>
+                            <div className="text-3xl font-bold text-[var(--status-success-fg,#15803d)] mb-1">{avgScore}</div>
                           ) : (
-                            <div className="text-3xl font-bold text-yellow-400 mb-1">
+                            <div className="text-3xl font-bold text-[var(--status-warning-fg,#b45309)] mb-1">
                               {passedQuestions.length} / {latestRecord.questions.length}
                             </div>
                           )}
@@ -1621,18 +1740,18 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                               : (lang === 'zh' ? '已通过问题' : 'Questions passed')}
                           </div>
                         </div>
-                        <div className={`px-4 py-2 rounded-xl font-bold ${
+                        <div className={`px-4 py-2 rounded-xl font-bold border ${
                           latestRecordPassed
-                            ? 'bg-green-500 text-white'
-                            : 'bg-yellow-500 text-white'
+                            ? 'bg-[var(--status-success-bg,rgba(22,163,74,0.14))] text-[var(--status-success-fg,#15803d)] border-[var(--status-success-border,rgba(22,163,74,0.35))]'
+                            : 'bg-[var(--status-warning-bg,rgba(217,119,6,0.14))] text-[var(--status-warning-fg,#b45309)] border-[var(--status-warning-border,rgba(217,119,6,0.35))]'
                         }`}>
                           {latestRecordPassed
                             ? (lang === 'zh' ? '已通过' : 'Passed')
                             : (lang === 'zh' ? '未通过' : 'Not Passed')}
                         </div>
                       </div>
-                      <div className="mt-3 pt-3 border-t border-green-500/20 text-center">
-                        <span className="text-xs text-green-400">
+                      <div className="mt-3 pt-3 border-t border-[var(--status-success-border,rgba(22,163,74,0.25))] text-center">
+                        <span className="text-xs font-medium text-[var(--status-success-fg,#15803d)]">
                           <span className="inline-flex items-center gap-1">{lang === 'zh' ? '点击查看详细记录' : 'Click to view details'}<AppIcon name="arrowRight" size={13} /></span>
                         </span>
                       </div>
@@ -1692,8 +1811,8 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                     </p>
                   </div>
                 </div>
-                <div className="rounded-lg border border-[var(--warning)]/55 bg-[var(--warning)]/18 px-3 py-1.5">
-                  <span className="brand-emphasis-sun text-xs">
+                <div className="rounded-lg border border-[var(--status-warning-border,rgba(217,119,6,0.45))] bg-[var(--status-warning-bg,rgba(217,119,6,0.14))] px-3 py-1.5">
+                  <span className="text-xs font-semibold text-[var(--status-warning-fg,#b45309)]">
                     {lang === 'zh' ? '待完成' : 'Pending'}
                   </span>
                 </div>
@@ -1709,6 +1828,10 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                 <h2 className="text-xl font-bold">{t(lang, 'practice.title')}</h2>
                 <p className="text-[var(--text-secondary)]">{t(lang, 'practice.subtitle')}</p>
               </div>
+            </div>
+
+            <div className="mb-4">
+              <ScoringCriteriaDisplay mode="teaching" lang={lang} compact />
             </div>
 
             <p className="mb-4 text-xs leading-5 text-[var(--text-secondary)]">{lang === 'zh'
@@ -1795,7 +1918,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                 )}
 
                 {practiceError && (
-                  <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-500/35 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">
+                  <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--status-danger-border,rgba(220,38,38,0.35))] bg-[var(--status-danger-bg,rgba(220,38,38,0.1))] px-3 py-2 text-sm text-[var(--status-danger-fg,#b91c1c)]">
                     <span>{practiceError}</span>
                     {(missingApiKey || aiConsentRequired || apiKeyInvalid || practiceError.includes('TokenDance')) && (
                       <button type="button" onClick={onOpenSettings} className="btn-secondary py-1.5 text-xs">
@@ -1806,9 +1929,9 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <span className={`text-sm ${teachingNote.length >= 200 ? 'text-green-400' : 'text-[var(--text-secondary)]'}`}>
+                  <span className={`text-sm font-medium ${teachingNote.length >= 200 ? 'text-[var(--status-success-fg,#15803d)]' : 'text-[var(--text-secondary)]'}`}>
                     {teachingNote.length.toLocaleString()} / {MAX_AI_ANSWER_LENGTH.toLocaleString()} {lang === 'zh' ? '字' : 'chars'}
-                    {teachingNote.length < 200 && <span className="ml-2 text-yellow-400">({t(lang, 'practice.minChars')})</span>}
+                    {teachingNote.length < 200 && <span className="ml-2 text-[var(--status-warning-fg,#b45309)]">({t(lang, 'practice.minChars')})</span>}
                   </span>
                   <button
                     onClick={handleSubmitPractice}
@@ -1866,10 +1989,14 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                     >
                       <div className="flex items-center justify-between mb-3">
                         <div className="flex items-center gap-3">
-                          <span className={`text-2xl font-bold ${record.passed ? 'text-green-400' : 'text-yellow-400'}`}>
+                          <span className={`text-2xl font-bold ${record.passed ? 'text-[var(--status-success-fg,#15803d)]' : 'text-[var(--status-warning-fg,#b45309)]'}`}>
                             {record.scores.overall}
                           </span>
-                          <span className={`status-badge ${record.passed ? 'status-finished' : 'status-reading'}`}>
+                          <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                            record.passed
+                              ? 'border-[var(--status-success-border,rgba(22,163,74,0.3))] bg-[var(--status-success-bg,rgba(22,163,74,0.12))] text-[var(--status-success-fg,#15803d)]'
+                              : 'border-[var(--status-warning-border,rgba(217,119,6,0.3))] bg-[var(--status-warning-bg,rgba(217,119,6,0.12))] text-[var(--status-warning-fg,#b45309)]'
+                          }`}>
                             {record.passed ? t(lang, 'practice.passed') : t(lang, 'practice.notPassed')}
                           </span>
                         </div>
@@ -1880,7 +2007,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                           <span className="text-xs text-[var(--text-secondary)]">
                             {lang === 'zh' ? '会话' : 'Session'} {record.sessionId?.slice(-6)}
                           </span>
-                          <button onClick={() => handleDeleteRecord(record.id)} className="text-red-400 text-sm">
+                          <button onClick={() => void handleDeleteRecord(record.id)} className="text-[var(--status-danger-fg,#b91c1c)] text-sm font-medium hover:underline">
                             {t(lang, 'practice.deleteRecord')}
                           </button>
                         </div>
@@ -1889,7 +2016,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                         {(['accuracy', 'completeness', 'clarity'] as const).map(key => (
                           <div key={key} className="bg-[var(--bg-card)] rounded-lg p-2 text-center">
                             <div className="text-xs text-[var(--text-secondary)]">{t(lang, `practice.${key}`)}</div>
-                            <div className={record.scores[key] >= 60 ? 'text-green-400' : 'text-yellow-400'}>
+                            <div className={`font-semibold ${record.scores[key] >= 60 ? 'text-[var(--status-success-fg,#15803d)]' : 'text-[var(--status-warning-fg,#b45309)]'}`}>
                               {record.scores[key]}
                             </div>
                           </div>
@@ -1983,7 +2110,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
               className="input-field min-h-[120px] resize-y mb-2"
             />
             <div className="mb-4 flex items-center justify-between gap-4 text-xs text-[var(--text-secondary)]">
-              <span className={noteError ? 'text-red-400' : ''}>{noteError || ''}</span>
+              <span className={noteError ? 'text-[var(--status-danger-fg,#b91c1c)] font-medium' : ''}>{noteError || ''}</span>
               <span className="shrink-0">{newNote.length.toLocaleString()} / {MAX_NOTE_LENGTH.toLocaleString()}</span>
             </div>
             <button onClick={handleSaveNote} disabled={!newNote.trim() || noteSaving} className="btn-primary disabled:opacity-50 disabled:cursor-not-allowed">
@@ -2010,7 +2137,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                     aria-pressed={noteSourceFilter === option.key}
                     className={`rounded-full px-2.5 py-1 text-xs transition ${
                       noteSourceFilter === option.key
-                        ? 'bg-[var(--accent)] text-white'
+                        ? 'bg-[var(--accent)] text-[var(--mac-on-accent,#fff)] font-medium'
                         : 'bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -2033,7 +2160,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                     aria-pressed={noteTagFilter === option.key}
                     className={`rounded-full px-2.5 py-1 text-xs transition ${
                       noteTagFilter === option.key
-                        ? 'bg-[var(--accent)] text-white'
+                        ? 'bg-[var(--accent)] text-[var(--mac-on-accent,#fff)] font-medium'
                         : 'bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -2052,7 +2179,11 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
               </p>
             ) : (
               <div className="space-y-3">
-                {visibleNoteRecords.slice().reverse().map(note => (
+                {visibleNoteRecords.slice().reverse().map(note => {
+                  const isEditing = editingNoteId === note.id
+                  const noteColor = note.color || DEFAULT_HIGHLIGHT_COLOR
+                  const hasDistinctNoteBody = Boolean(note.content.trim()) && (!note.quote || note.content.trim() !== note.quote.trim())
+                  return (
                   <SelectableContent
                     key={note.id}
                     className="bg-[var(--bg-secondary)] rounded-xl p-4"
@@ -2064,11 +2195,17 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                     <div data-reading-source-kind="note" data-reading-source-id={note.id}>
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        {(note.quote || note.color) && (
+                          <span
+                            className={`h-2.5 w-2.5 shrink-0 rounded-full ${HIGHLIGHT_DOT_CLASSES[noteColor]}`}
+                            aria-label={colorLabel(noteColor, lang === 'zh')}
+                          />
+                        )}
                         <span className={`shrink-0 rounded px-2 py-1 text-xs ${
                           note.source === 'reading'
                             ? 'bg-[var(--accent)]/20 text-[var(--accent)]'
                             : note.source === 'import'
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              ? 'bg-[var(--status-success-bg,rgba(22,163,74,0.12))] text-[var(--status-success-fg,#15803d)]'
                               : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'
                         }`}>
                           {note.source === 'reading'
@@ -2107,7 +2244,15 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                             {lang === 'zh' ? '回到原文' : 'Source'}
                           </button>
                         )}
-                        <button onClick={() => handleDeleteNote(note.id)} disabled={noteSaving} className="text-red-400 text-sm disabled:opacity-50">
+                        <button
+                          type="button"
+                          onClick={() => isEditing ? cancelEditNote() : beginEditNote(note)}
+                          disabled={noteSaving}
+                          className="text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                        >
+                          {isEditing ? (lang === 'zh' ? '取消' : 'Cancel') : (lang === 'zh' ? '编辑' : 'Edit')}
+                        </button>
+                        <button type="button" onClick={() => void handleDeleteNote(note.id)} disabled={noteSaving} className="text-[var(--status-danger-fg,#b91c1c)] text-sm disabled:opacity-50">
                           {lang === 'zh' ? '删除' : 'Delete'}
                         </button>
                       </div>
@@ -2117,7 +2262,41 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                         {note.quote}
                       </blockquote>
                     )}
-                    <p className="whitespace-pre-wrap text-sm">{note.content}</p>
+                    {isEditing ? (
+                      <div className="mt-2 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] p-3">
+                        <textarea
+                          value={editingNoteContent}
+                          onChange={event => setEditingNoteContent(event.target.value)}
+                          maxLength={MAX_NOTE_LENGTH}
+                          aria-label={lang === 'zh' ? '编辑笔记内容' : 'Edit note content'}
+                          placeholder={note.quote
+                            ? (lang === 'zh' ? '补充或修改你的想法（可留空）' : 'Add or update your note (optional)')
+                            : (lang === 'zh' ? '编辑笔记内容' : 'Edit note content')}
+                          className="input-field mb-2 min-h-[88px] resize-y text-sm"
+                          autoFocus
+                        />
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          {(note.quote || note.color) ? (
+                            <HighlightColorPicker
+                              value={editingNoteColor}
+                              onChange={setEditingNoteColor}
+                              zh={lang === 'zh'}
+                              disabled={noteSaving}
+                            />
+                          ) : <span />}
+                          <div className="flex items-center gap-2">
+                            <button type="button" onClick={cancelEditNote} disabled={noteSaving} className="btn-secondary !px-3 !py-1.5 !text-xs">
+                              {lang === 'zh' ? '取消' : 'Cancel'}
+                            </button>
+                            <button type="button" onClick={() => void handleSaveEditNote(note)} disabled={noteSaving} className="btn-primary !px-3 !py-1.5 !text-xs disabled:opacity-50">
+                              {lang === 'zh' ? '保存' : 'Save'}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      hasDistinctNoteBody && <p className="whitespace-pre-wrap text-sm">{note.content}</p>
+                    )}
                     {normalizeNoteTags(note.tags).length > 0 && (
                       <ul className="mt-2 flex flex-wrap items-center gap-1.5">
                         {normalizeNoteTags(note.tags).map(tag => (
@@ -2129,7 +2308,8 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                     )}
                     </div>
                   </SelectableContent>
-                ))}
+                  )
+                })}
               </div>
             )}
           </div>
@@ -2187,7 +2367,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                           type="button"
                           onClick={() => void handleBookmarkDeleteFromNotes(bookmark.id)}
                           disabled={bookmarkSaving}
-                          className="text-sm text-red-400 disabled:opacity-50"
+                          className="text-sm text-[var(--status-danger-fg,#b91c1c)] disabled:opacity-50"
                         >
                           {lang === 'zh' ? '删除' : 'Delete'}
                         </button>
@@ -2222,8 +2402,8 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                   ? '完成阅读后，系统将为你推荐相关书籍，帮助你继续深入探索' 
                   : 'Complete reading to unlock book recommendations'}
               </p>
-              <div className="inline-block px-4 py-2 bg-yellow-500/10 border border-yellow-500/30 rounded-lg">
-                <p className="flex items-center gap-2 text-amber-700 dark:text-amber-400 text-sm">
+              <div className="inline-block px-4 py-2 bg-[var(--status-warning-bg,rgba(217,119,6,0.1))] border border-[var(--status-warning-border,rgba(217,119,6,0.3))] rounded-lg">
+                <p className="flex items-center gap-2 text-[var(--status-warning-fg,#b45309)] text-sm">
                   <AppIcon name="alert" size={17} />{lang === 'zh'
                     ? '需要完成六阶段学习，并通过教学模拟（60分+）和角色问答（全部60分+）才能解锁'
                     : 'Complete all six phases, pass teaching practice (60+), and pass all Q&A (60+) to unlock'}
@@ -2274,7 +2454,6 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
               setNoteRecords(updatedBook.noteRecords || [])
             }
             handleTabChange('notes')
-            setQuickPractice({})
           }}
           onClose={() => setShowHighlightImport(false)}
         />
@@ -2291,8 +2470,24 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
       )}
 
       {showBookOrganizer && (
-        <div className="modal-overlay" onClick={() => setShowBookOrganizer(false)}>
-          <div className="modal-content product-dialog product-dialog-wide max-h-[calc(100dvh-32px)]" onClick={event => event.stopPropagation()}>
+        <div
+          className="modal-overlay"
+          onClick={() => setShowBookOrganizer(false)}
+          onKeyDown={event => {
+            if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+              event.stopPropagation()
+              setShowBookOrganizer(false)
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={lang === 'zh' ? '书籍整理' : 'Organize book'}
+            tabIndex={-1}
+            className="modal-content product-dialog product-dialog-wide max-h-[calc(100dvh-32px)]"
+            onClick={event => event.stopPropagation()}
+          >
             <div className="product-dialog-header product-dialog-header-compact">
               <div className="product-dialog-title">
                 <span className="product-dialog-title-icon"><AppIcon name="library" size={18} /></span>

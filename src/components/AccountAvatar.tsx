@@ -28,7 +28,7 @@ export default function AccountAvatar({ avatarUrl, name, watcha = false, size = 
       ) : watcha ? (
         <WatchaLogo size={size} />
       ) : name ? (
-        <span className="flex h-full w-full items-center justify-center bg-[var(--accent)] font-semibold text-white" style={{ fontSize: size <= 24 ? 12 : 20 }}>
+        <span className="flex h-full w-full items-center justify-center bg-[var(--accent)] font-semibold text-[var(--mac-on-accent)]" style={{ fontSize: size <= 24 ? 12 : 20 }}>
           {Array.from(name)[0]}
         </span>
       ) : (

@@ -4,6 +4,7 @@ import './globals.css'
 import './reader-design.css'
 import 'katex/dist/katex.min.css'
 import InstantTooltip from '@/components/InstantTooltip'
+import AppDialogHost from '@/components/AppDialogHost'
 import { workspaceAppearanceScript } from '@/lib/workspaceAppearance'
 
 export const metadata: Metadata = {
@@ -45,8 +46,8 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#f9fbff' },
-    { media: '(prefers-color-scheme: dark)', color: '#0f172a' },
+    { media: '(prefers-color-scheme: light)', color: '#f6f8fd' },
+    { media: '(prefers-color-scheme: dark)', color: '#0f1626' },
   ],
 }
 
@@ -86,11 +87,12 @@ export default async function RootLayout({
         {process.env.NODE_ENV === 'development' && (
           <script nonce={nonce} dangerouslySetInnerHTML={{ __html: localCacheRecoveryScript }} />
         )}
-        <meta name="msapplication-TileColor" content="#315efb" />
+        <meta name="msapplication-TileColor" content="#3459d9" />
         <meta name="msapplication-config" content="/browserconfig.xml" />
       </head>
       <body className="font-sans" suppressHydrationWarning>
         {children}
+        <AppDialogHost />
         <InstantTooltip />
       </body>
     </html>

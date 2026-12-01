@@ -11,9 +11,11 @@ export default function LoginPage() {
   const localOnlyMode = isLocalAuthBypassEnabled()
   const watchaEnabled = isWatchaOAuthEnabled()
   const [oauthStatus, setOauthStatus] = useState<'cancelled' | 'error' | null>(null)
+  const [returnTo, setReturnTo] = useState('/')
   const [user, setUser] = useState<AccountUser | null>(null)
   const [checking, setChecking] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [submitError, setSubmitError] = useState<string | null>(null)
   const [mode, setMode] = useState<'password' | 'register'>('password')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -23,6 +25,8 @@ export default function LoginPage() {
   useEffect(() => {
     if (typeof window === 'undefined') return
     const url = new URL(window.location.href)
+    const nextReturnTo = url.searchParams.get('returnTo')
+    if (nextReturnTo) setReturnTo(safeAccountReturnTo(nextReturnTo))
     const status = url.searchParams.get('auth')
     if (status !== 'cancelled' && status !== 'error') return
     setOauthStatus(status)
@@ -35,23 +39,22 @@ export default function LoginPage() {
       setChecking(false)
       return
     }
-    void getAccount().then(state => setUser(state.user)).catch(() => setError('暂时无法读取登录状态，请刷新页面重试。')).finally(() => setChecking(false))
+    void getAccount().then(state => setUser(state.user)).catch(() => setLoadError('暂时无法读取登录状态，请刷新页面重试。')).finally(() => setChecking(false))
   }, [localOnlyMode])
 
   async function submitPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setBusy(true)
-    setError(null)
+    setSubmitError(null)
     try {
       const endpoint = mode === 'register' ? '/api/auth/password/register/' : '/api/auth/password/login/'
       const payload = mode === 'register' ? { username, password, email } : { username, password }
       const response = await fetch(endpoint, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
       const data = await response.json().catch(() => ({})) as { error?: string; user?: AccountUser }
       if (!response.ok) throw new Error(data.error || (mode === 'register' ? '注册失败。' : '登录失败。'))
-      const target = new URLSearchParams(window.location.search).get('returnTo')
-      window.location.assign(safeAccountReturnTo(target))
-    } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : '操作失败，请稍后重试。')
+      window.location.assign(safeAccountReturnTo(returnTo))
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : '操作失败，请稍后重试。')
     } finally {
       setBusy(false)
     }
@@ -71,8 +74,8 @@ export default function LoginPage() {
           <h1 id="login-title" className={styles.pageTitle}>登录费曼读书助手</h1>
           <p className="mt-3 text-sm leading-6 text-[var(--text-secondary)]">{localOnlyMode ? '当前使用本地数据模式。' : watchaEnabled ? '使用【观猹】登录，开始自己的阅读与练习，继续整理书架、笔记和学习记录。' : '使用用户名和密码注册或登录，开始自己的阅读与练习。'}</p>
           {oauthStatus === 'cancelled' && (
-            <div className="mt-6 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4" role="status">
-              <div className={`${styles.loginStatusTitle} flex items-center gap-2 font-medium`}>
+            <div className="mt-6 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-4" role="status">
+              <div className="flex items-center gap-2 font-medium text-[var(--status-warning-fg)]">
                 <CircleX size={18} aria-hidden="true" />
                 <span>已取消登录</span>
               </div>
@@ -80,8 +83,8 @@ export default function LoginPage() {
             </div>
           )}
           {oauthStatus === 'error' && (
-            <div className="mt-6 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4" role="alert">
-              <div className={`${styles.loginStatusTitle} flex items-center gap-2 font-medium`}>
+            <div className="mt-6 rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-4" role="alert">
+              <div className="flex items-center gap-2 font-medium text-[var(--status-danger-fg)]">
                 <CircleX size={18} aria-hidden="true" />
                 <span>登录未完成</span>
               </div>
@@ -92,9 +95,9 @@ export default function LoginPage() {
             <div className="mt-6 flex min-h-11 items-center justify-center text-sm text-[var(--text-secondary)]" role="status">
               <RefreshCw size={16} className="mr-2 animate-spin" aria-hidden="true" />正在检查登录状态
             </div>
-          ) : error ? (
-            <div className="mt-6 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4" role="alert">
-              <p className={`${styles.loginStatusTitle} text-sm`}>{error}</p>
+          ) : loadError ? (
+            <div className="mt-6 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-4" role="alert">
+              <p className="text-sm text-[var(--status-warning-fg)]">{loadError}</p>
               <button type="button" onClick={() => window.location.reload()} className="btn-secondary mt-4 inline-flex min-h-11 items-center gap-2">
                 <RefreshCw size={16} aria-hidden="true" />重新检查
               </button>
@@ -106,8 +109,8 @@ export default function LoginPage() {
               <Link href="/" className="btn-primary mt-4 inline-flex min-h-11 items-center gap-2"><ArrowLeft size={16} aria-hidden="true" />返回书架</Link>
             </div>
           ) : user ? (
-            <div className="mt-6 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4" role="status">
-              <p className="font-medium">你已经登录</p>
+            <div className="mt-6 rounded-lg border border-[var(--status-success-border)] bg-[var(--status-success-bg)] p-4" role="status">
+              <p className="font-medium text-[var(--status-success-fg)]">你已经登录</p>
               <p className="mt-1 text-sm text-[var(--text-secondary)]">当前使用{user.tokendanceSubject ? '观猹账号' : '费曼读书助手账号'}。</p>
               <Link href="/account" className="btn-primary mt-4 inline-flex min-h-11 items-center gap-2">
                 <ShieldCheck size={16} aria-hidden="true" />打开账号中心
@@ -115,16 +118,21 @@ export default function LoginPage() {
             </div>
           ) : watchaEnabled ? (
               <>
-                <a href={tokendanceLoginHref(new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search).get('returnTo') || '/')} className="btn-primary mt-6 inline-flex min-h-11 w-full items-center justify-center gap-2"><WatchaLogo size={24} />使用【观猹】登录<ExternalLink size={16} aria-hidden="true" /></a>
+                <a href={tokendanceLoginHref(returnTo)} className="btn-primary mt-6 inline-flex min-h-11 w-full items-center justify-center gap-2"><WatchaLogo size={24} />使用【观猹】登录<ExternalLink size={16} aria-hidden="true" /></a>
                 <p className="mt-3 text-xs leading-5 text-[var(--text-secondary)]">【观猹】是当前唯一登录方式。曾使用用户名和密码的用户，可在账号中心合并原有学习记录。</p>
               </>
             ) : (
               <>
               <div className={styles.loginSwitch} data-register={mode === 'register'} role="group" aria-label="登录方式">
-                <button type="button" className={styles.loginOption} aria-pressed={mode === 'password'} onClick={() => setMode('password')}>账号登录</button>
-                <button type="button" className={styles.loginOption} aria-pressed={mode === 'register'} onClick={() => setMode('register')}>注册账号</button>
+                <button type="button" className={styles.loginOption} aria-pressed={mode === 'password'} onClick={() => { setMode('password'); setSubmitError(null) }}>账号登录</button>
+                <button type="button" className={styles.loginOption} aria-pressed={mode === 'register'} onClick={() => { setMode('register'); setSubmitError(null) }}>注册账号</button>
               </div>
               <form className="mt-4 space-y-3" onSubmit={submitPassword}>
+                {submitError && (
+                  <div className="rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-sm text-[var(--status-danger-fg)]" role="alert">
+                    {submitError}
+                  </div>
+                )}
                 <label className="block text-sm font-medium"><span className="mb-1.5 block text-[var(--text-primary)]">用户名</span><input required minLength={3} maxLength={32} value={username} onChange={event => setUsername(event.target.value)} autoComplete="username" placeholder="输入用户名" className="input-field min-h-11 w-full text-base" /></label>
                 {mode === 'register' && <label className="block text-sm font-medium"><span className="mb-1.5 block text-[var(--text-primary)]">邮箱</span><input required type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="email" placeholder="name@example.com" className="input-field min-h-11 w-full text-base" /></label>}
                 <label className="block text-sm font-medium"><span className="mb-1.5 block text-[var(--text-primary)]">密码</span><input required minLength={8} maxLength={128} type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} placeholder="至少 8 个字符" className="input-field min-h-11 w-full text-base" /></label>

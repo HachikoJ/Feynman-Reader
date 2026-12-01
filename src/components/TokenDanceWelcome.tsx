@@ -1,7 +1,7 @@
 'use client'
 
 import { useRef } from 'react'
-import { ArrowRight, BookOpen, CreditCard, ExternalLink, KeyRound, UserRound } from 'lucide-react'
+import { ArrowRight, BookOpen, CreditCard, ExternalLink, KeyRound, UserRound, X } from 'lucide-react'
 import { Language } from '@/lib/i18n'
 import { isWatchaOAuthEnabled } from '@/lib/accountClient'
 import TokenDanceLogo from './TokenDanceLogo'
@@ -58,22 +58,43 @@ export default function TokenDanceWelcome({ lang, onContinue }: Props) {
   }
 
   return (
-    <div className={styles.sheetScrim}>
+    <div className={styles.sheetScrim} onClick={handleContinue}>
       <section
         ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="tokendance-welcome-title"
         aria-describedby="tokendance-welcome-description"
-        className={`mac-dialog tokendance-surface ${styles.sheetCard} flex flex-col`}
-        onKeyDown={keepTaskDialogFocus}
+        tabIndex={-1}
+        className={`mac-dialog ${styles.sheetCard} flex flex-col`}
+        onClick={event => event.stopPropagation()}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            event.stopPropagation()
+            handleContinue()
+            return
+          }
+          keepTaskDialogFocus(event)
+        }}
       >
         <div className={`mac-glass ${styles.sheetHeader} px-5 py-4 sm:px-8`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <TokenDanceLogo className="h-8 w-auto max-w-[180px] object-contain object-left sm:h-10" />
-            <span className="rounded-full border border-[color-mix(in_srgb,var(--text-primary)_24%,var(--border))] bg-[color-mix(in_srgb,var(--bg-card)_90%,var(--text-primary)_10%)] px-3 py-1 text-xs font-semibold text-[var(--text-primary)]">
-              {content.eyebrow}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="rounded-full border border-[var(--border)] bg-[var(--bg-secondary)] px-3 py-1 text-xs font-semibold text-[var(--text-primary)]">
+                {content.eyebrow}
+              </span>
+              <button
+                type="button"
+                onClick={handleContinue}
+                className="icon-button h-9 w-9"
+                aria-label={lang === 'zh' ? '关闭欢迎提示' : 'Close welcome notice'}
+                data-tip={lang === 'zh' ? '关闭' : 'Close'}
+              >
+                <X size={17} aria-hidden="true" />
+              </button>
+            </div>
           </div>
         </div>
 

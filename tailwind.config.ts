@@ -1,6 +1,7 @@
 import type { Config } from 'tailwindcss'
 
 const config: Config = {
+  darkMode: ['selector', '[data-theme="dark"]'],
   content: [
     './src/pages/**/*.{js,ts,jsx,tsx,mdx}',
     './src/components/**/*.{js,ts,jsx,tsx,mdx}',
@@ -9,10 +10,10 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        primary: '#315efb',
+        primary: '#3459d9',
         secondary: '#ff6b61',
-        dark: '#151823',
-        darker: '#101522',
+        dark: '#162036',
+        darker: '#0f1626',
       },
     },
   },

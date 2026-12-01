@@ -150,13 +150,13 @@
 .assistantBackdrop {
   position: fixed;
   inset: 0;
-  z-index: 70;
+  z-index: 65;
   overflow: clip;
+  pointer-events: none;
 }
 
 .assistantBackdrop:not(.assistantMinimized) {
-  background: rgb(13 24 48 / 36%);
-  animation: fade-scrim var(--mac-normal, 260ms ease-out) both;
+  background: transparent;
 }
 
 .assistantMinimized {
@@ -167,23 +167,32 @@
   position: absolute;
   display: flex;
   flex-direction: column;
-  width: min(640px, calc(100vw - 28px));
-  height: calc(100dvh - 28px);
-  inset: 14px 14px 14px auto;
+  width: min(560px, calc(100vw - 28px));
+  height: calc(100dvh - 78px);
+  inset: 64px 14px 14px auto;
   overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 21px;
+  background-color: var(--mac-surface);
   color: var(--text-primary);
+  box-shadow: var(--mac-overlay-shadow, var(--brand-shadow));
+  pointer-events: auto;
   animation: enter-inspector var(--mac-normal, 260ms ease-out) both;
 }
 
 .inspector:global(.mac-glass) {
-  border: 1px solid var(--mac-glass-edge, var(--border));
+  border: 1px solid var(--border);
   border-radius: 21px;
+  background-color: var(--mac-surface);
   box-shadow: var(--mac-overlay-shadow, var(--brand-shadow));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .assistantLauncher:global(.mac-glass) {
   border-radius: 999px;
   box-shadow: var(--mac-shadow, var(--brand-shadow));
+  pointer-events: auto;
   transition: transform var(--mac-fast, 130ms ease-out), color var(--mac-fast, 130ms ease-out);
 }
 
@@ -247,16 +256,23 @@
 }
 
 @media (max-width: 767px) {
+  .assistantBackdrop:not(.assistantMinimized) {
+    background: rgb(13 24 48 / 36%);
+    pointer-events: auto;
+    animation: fade-scrim var(--mac-normal, 260ms ease-out) both;
+  }
+
   .inspector {
     inset: auto 0 0;
     width: 100%;
     height: min(88dvh, 740px);
     padding-bottom: env(safe-area-inset-bottom);
+    border-radius: 22px 22px 0 0;
     animation-name: enter-sheet;
   }
 
   .inspector:global(.mac-glass) {
-    border-radius: 23px 23px 0 0;
+    border-radius: 22px 22px 0 0;
   }
 
   .assistantHeader {

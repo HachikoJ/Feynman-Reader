@@ -1,19 +1,37 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import type { Language } from '@/lib/i18n'
 import AppIcon from './AppIcon'
 
-export default function BackToTop() {
+function readDocumentLang(): Language {
+  if (typeof document === 'undefined') return 'zh'
+  return document.documentElement.lang?.toLowerCase().startsWith('en') ? 'en' : 'zh'
+}
+
+export default function BackToTop({ lang }: { lang?: Language } = {}) {
   const [show, setShow] = useState(false)
+  const [docLang, setDocLang] = useState<Language>('zh')
 
   useEffect(() => {
     const handleScroll = () => {
       setShow(window.scrollY > 200)
     }
-    
-    window.addEventListener('scroll', handleScroll)
+
+    handleScroll()
+    window.addEventListener('scroll', handleScroll, { passive: true })
     return () => window.removeEventListener('scroll', handleScroll)
   }, [])
+
+  useEffect(() => {
+    if (lang) return
+    const syncLang = () => setDocLang(readDocumentLang())
+    syncLang()
+    if (typeof MutationObserver === 'undefined') return
+    const observer = new MutationObserver(syncLang)
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
+    return () => observer.disconnect()
+  }, [lang])
 
   const scrollToTop = () => {
     const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -22,13 +40,18 @@ export default function BackToTop() {
 
   if (!show) return null
 
+  const resolvedLang = lang ?? docLang
+  const label = resolvedLang === 'zh' ? '返回顶部' : 'Back to top'
+
   return (
     <button
+      type="button"
       onClick={scrollToTop}
-      className="mac-back-to-top fixed bottom-6 right-20 z-50 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-lg shadow-[var(--accent)]/25 transition-[transform,filter] hover:scale-105 hover:brightness-95 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-primary)] sm:right-6"
-      aria-label="Back to top"
+      className="mac-back-to-top mac-glass fixed bottom-[calc(var(--mac-dock-height,0px)+16px)] right-4 z-40 flex h-11 w-11 items-center justify-center rounded-full text-[var(--text-primary)] transition-[transform,color,background-color] hover:bg-[var(--accent)] hover:text-[var(--mac-on-accent)] active:scale-95 motion-reduce:transition-none sm:right-6"
+      aria-label={label}
+      data-tip={label}
     >
-      <AppIcon name="arrowUp" size={20} strokeWidth={2.5} />
+      <AppIcon name="arrowUp" size={18} strokeWidth={2.25} />
     </button>
   )
 }

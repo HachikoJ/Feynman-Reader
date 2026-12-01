@@ -7,15 +7,16 @@ import { Book, PersonaAnswerAttempt, PersonaQuestion, PracticeRecord, QAPractice
 import { AI_CONTEXT_LIMIT_EXCEEDED, AI_DATA_CONSENT_REQUIRED, AI_OUTPUT_INCOMPLETE, createDeepSeekClient, evaluatePersonaAnswers, generatePersonaQuestions, PERSONA_QUESTION_COUNT } from '@/lib/deepseek'
 import { AI_REQUEST_CANCELLED, AI_TASK_BUSY } from '@/lib/aiRequestManager'
 import { tokendanceRecoveryMessage } from '@/lib/tokendance'
+import { showAppConfirm } from '@/lib/appDialog'
 import MarkdownRenderer from './MarkdownRenderer'
 import SourceEvidence from './SourceEvidence'
 import LoadingQuotes from './LoadingQuotes'
-import PersonaSelector from './PersonaSelector'
+import PersonaSelector, { getPersonaIconById } from './PersonaSelector'
 import ScoreTrendChart from './ScoreTrendChart'
 import ScoringCriteriaDisplay from './ScoringCriteriaDisplay'
 import { ProgressRecord, PERSONA_TYPES } from '@/lib/practiceEnhancement'
 import { MAX_AI_ANSWER_LENGTH } from '@/lib/dataLimits'
-import AppIcon, { AppIconName } from './AppIcon'
+import AppIcon from './AppIcon'
 import CopyContentButton from './CopyContentButton'
 import { useAccountAccess } from './AuthGuard'
 import type { AssistantSourceTarget } from '@/lib/assistantSources'
@@ -55,14 +56,44 @@ export function getBestPassedTeachingRecord(records: PracticeRecord[] = []): Pra
     }, null) || undefined
 }
 
+export function buildInitialDraftAnswers(record: QAPracticeRecord | null): Record<number, string> {
+  if (!record) return {}
+  return Object.fromEntries(
+    record.questions.flatMap((question, index) =>
+      !question.passed ? [[index, question.userAnswer ?? '']] : []
+    )
+  )
+}
+
 export function haveAnswersForUnpassedQuestions(
   questions: QAPracticeRecord['questions'],
   answers: Record<number, string>
 ): boolean {
   return questions.every((question, index) => {
     if (question.passed) return true
+    const draft = Object.prototype.hasOwnProperty.call(answers, index) ? (answers[index] ?? '') : ''
+    return draft.trim().length > 0
+  })
+}
 
-    return (answers[index] || question.userAnswer || '').trim().length > 0
+export function buildQAProgressRecords(qaRecords: QAPracticeRecord[]): ProgressRecord[] {
+  return qaRecords.flatMap(record => {
+    const scoredQuestions = record.questions.filter(q => typeof q.score === 'number' && Number.isFinite(q.score))
+    if (scoredQuestions.length === 0) return []
+    const avgScore = Math.round(
+      scoredQuestions.reduce((sum, q) => sum + (q.score as number), 0) / scoredQuestions.length
+    )
+
+    return [{
+      id: record.id,
+      bookId: record.bookId,
+      type: 'qa',
+      timestamp: record.updatedAt || record.createdAt,
+      scores: {
+        overall: avgScore
+      },
+      passed: isQAPracticeRecordComplete(record)
+    }]
   })
 }
 
@@ -88,7 +119,6 @@ type PersonaEvaluation = {
 }
 
 const MAX_STORED_ATTEMPTS_PER_QUESTION = 50
-const PERSONA_ICONS: AppIconName[] = ['user', 'graduation', 'briefcase', 'microscope', 'landmark', 'graduation', 'scale', 'user', 'building', 'scan']
 
 export function getQuestionAttempts(question: PersonaQuestion): PersonaAnswerAttempt[] {
   if (question.attempts?.length) return question.attempts
@@ -175,7 +205,7 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
   const requestInFlightRef = useRef(false)
   const deletingRecordIdsRef = useRef(new Set<string>())
   const [deletingRecordIds, setDeletingRecordIds] = useState<Set<string>>(new Set())
-  
+
   // 使用外部控制的showHistory，如果没有则使用内部状态
   const showHistory = externalShowHistory !== undefined ? externalShowHistory : internalShowHistory
   const setShowHistory = onShowHistoryChange || setInternalShowHistory
@@ -186,11 +216,7 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
     const activeRecord = selectActiveQARecord(records)
     setCurrentRecord(activeRecord)
     setExpandedQuestionIndex(getFirstUnpassedQuestionIndex(activeRecord))
-    setAnswers(activeRecord
-      ? Object.fromEntries(activeRecord.questions.flatMap((question, index) =>
-          !question.passed && question.userAnswer ? [[index, question.userAnswer]] : []
-        ))
-      : {})
+    setAnswers(buildInitialDraftAnswers(activeRecord))
     setErrorMessage(null)
   }, [book.id])
 
@@ -256,13 +282,13 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
       return lang === 'zh' ? 'AI 输出未通过完整性或原文引用校验，请重试。' : 'The AI output failed completeness or source-citation validation. Try again.'
     }
 
-  const recovery = tokendanceRecoveryMessage(error, lang)
-  if (recovery) return recovery
-  if (error instanceof Error && (error.message === 'Failed to fetch' || error.message.toLowerCase().includes('networkerror'))) {
-    return lang === 'zh'
-      ? '无法连接 AI 服务。请检查网络、浏览器扩展拦截和 TokenDance API Key，然后重试。'
-      : 'Unable to reach the AI service. Check your network, browser extensions, and TokenDance API key, then retry.'
-  }
+    const recovery = tokendanceRecoveryMessage(error, lang)
+    if (recovery) return recovery
+    if (error instanceof Error && (error.message === 'Failed to fetch' || error.message.toLowerCase().includes('networkerror'))) {
+      return lang === 'zh'
+        ? '无法连接 AI 服务。请检查网络、浏览器扩展拦截和 TokenDance API Key，然后重试。'
+        : 'Unable to reach the AI service. Check your network, browser extensions, and TokenDance API key, then retry.'
+    }
 
     if (action === 'generate') {
       return lang === 'zh'
@@ -332,7 +358,8 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
       setCurrentRecord(savedRecord)
       setExpandedQuestionIndex(0)
       setQaRecords(getQAPracticeRecords(book.id))
-      setAnswers({})
+      setAnswers(buildInitialDraftAnswers(savedRecord))
+      setShowPersonaSelector(false)
 
       if (onBookUpdate) {
         onBookUpdate()
@@ -364,19 +391,19 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
     setErrorMessage(null)
     try {
       const client = await createDeepSeekClient(apiKey)
-      
-      // 评估所有未通过且有新答案的问题
+
+      // 评估所有未通过且有新答案的问题（与 canSubmit / haveAnswersForUnpassedQuestions 对齐）
       const questionsToEvaluate = currentRecord.questions
         .map((q, i) => ({ ...q, index: i }))
-        .filter(q => !q.passed && answers[q.index]?.trim()) // 只评估未通过且有新答案的
+        .filter(q => !q.passed && (answers[q.index] ?? '').trim().length > 0)
         .map(q => ({
           index: q.index,
           persona: q.persona,
           personaName: q.personaName,
           question: q.question,
-          answer: answers[q.index]
+          answer: (answers[q.index] ?? '').trim()
         }))
-      
+
       if (questionsToEvaluate.length === 0) {
         setErrorMessage(lang === 'zh' ? '请先填写需要重答的问题。' : 'Please answer the questions that still need work.')
         return
@@ -387,7 +414,7 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
           : `Each answer cannot exceed ${MAX_AI_ANSWER_LENGTH.toLocaleString()} characters.`)
         return
       }
-      
+
       const evaluations = await evaluatePersonaAnswers(
         client,
         book.name,
@@ -399,7 +426,7 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
       if (matchedEvaluations.length !== questionsToEvaluate.length) {
         throw new Error('AI returned an incomplete evaluation set')
       }
-      
+
       // 保存学习记录
       const updatedQuestions = [...currentRecord.questions]
       const answersByIndex = new Map(questionsToEvaluate.map(question => [question.index, question.answer]))
@@ -408,33 +435,30 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
         if (!answer) return
         updatedQuestions[index] = appendQuestionAttempt(updatedQuestions[index], answer, evaluation, Date.now())
       })
-      
+
       const allPassed = isQAPracticeRecordComplete(updatedQuestions)
-      
+
       updateQAPracticeRecord(book.id, currentRecord.id, {
         questions: updatedQuestions,
         allPassed
       })
       await flushPendingStoreWrites()
-      
+
       const updatedRecord = getQAPracticeRecords(book.id).find(r => r.id === currentRecord.id)
       if (updatedRecord) {
         setCurrentRecord(updatedRecord)
-      setExpandedQuestionIndex(getFirstUnpassedQuestionIndex(updatedRecord))
+        setExpandedQuestionIndex(getFirstUnpassedQuestionIndex(updatedRecord))
+        setAnswers(buildInitialDraftAnswers(updatedRecord))
       }
       setQaRecords(getQAPracticeRecords(book.id))
-      setAnswers(Object.fromEntries(updatedQuestions.flatMap((question, index) =>
-        !question.passed && question.userAnswer ? [[index, question.userAnswer]] : []
-      )))
       setShowHistory(true)
       setTimeout(() => {
         historyRef?.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       }, 100)
-      
+
       if (onBookUpdate) {
         onBookUpdate()
       }
-      
     } catch (error) {
       const persistedBook = await reloadBookFromPersistence(book.id).catch(() => undefined)
       if (persistedBook) {
@@ -458,6 +482,18 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
       return
     }
     if (deletingRecordIdsRef.current.has(recordId)) return
+
+    const confirmed = await showAppConfirm({
+      title: lang === 'zh' ? '删除问答记录' : 'Delete Q&A Record',
+      message: lang === 'zh'
+        ? '确定删除这条角色问答记录？删除后无法恢复。'
+        : 'Delete this role-based Q&A record? This cannot be undone.',
+      confirmText: lang === 'zh' ? '删除' : 'Delete',
+      cancelText: lang === 'zh' ? '取消' : 'Cancel',
+      tone: 'danger'
+    })
+    if (!confirmed) return
+
     deletingRecordIdsRef.current.add(recordId)
     setDeletingRecordIds(new Set(deletingRecordIdsRef.current))
     setErrorMessage(null)
@@ -470,11 +506,7 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
         const activeRecord = selectActiveQARecord(records)
         setCurrentRecord(activeRecord)
         setExpandedQuestionIndex(getFirstUnpassedQuestionIndex(activeRecord))
-        setAnswers(activeRecord
-          ? Object.fromEntries(activeRecord.questions.flatMap((question, index) =>
-              !question.passed && question.userAnswer ? [[index, question.userAnswer]] : []
-            ))
-          : {})
+        setAnswers(buildInitialDraftAnswers(activeRecord))
       }
       onBookUpdate?.()
     } catch (error) {
@@ -493,39 +525,15 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
     }
   }
 
-  // 将 QA 记录转换为进度记录，用于趋势图
-  const getProgressRecords = (): ProgressRecord[] => {
-    return qaRecords.filter(isQAPracticeRecordComplete).map(record => {
-      const answeredQuestions = record.questions.filter(q => q.score !== undefined)
-      const avgScore = answeredQuestions.length > 0
-        ? Math.round(answeredQuestions.reduce((sum, q) => sum + (q.score || 0), 0) / answeredQuestions.length)
-        : 0
-
-      return {
-        id: record.id,
-        bookId: record.bookId,
-        type: 'qa',
-        timestamp: record.createdAt,
-        scores: {
-          accuracy: avgScore, // 简化：使用平均分作为各维度分数
-          completeness: avgScore,
-          clarity: avgScore,
-          overall: avgScore
-        },
-        passed: true
-      }
-    })
-  }
-
-  const progressRecords = getProgressRecords()
+  const progressRecords = buildQAProgressRecords(qaRecords)
 
   const hasAnsweredAll = currentRecord ? isQAPracticeRecordComplete(currentRecord) : false
-  
+
   // 检查是否所有未通过的问题都有回答（至少有内容）
   const allUnansweredQuestionsHaveAnswers = currentRecord
     ? haveAnswersForUnpassedQuestions(currentRecord.questions, answers)
     : false
-  
+
   const canSubmit = currentRecord && allUnansweredQuestionsHaveAnswers
   const fallbackSelectionRecord = currentRecord || qaRecords[qaRecords.length - 1]
   const fallbackSelectionSource = fallbackSelectionRecord
@@ -572,7 +580,7 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
             <AppIcon name="chevronDown" tone="muted" size={18} className={`transition-transform duration-200 ${showCriteria ? 'rotate-180' : ''}`} />
           </summary>
           <div className="border-t border-[var(--border)] p-3 sm:p-4">
-            <ScoringCriteriaDisplay lang={lang} compact={false} embedded />
+            <ScoringCriteriaDisplay mode="qa" lang={lang} compact={false} embedded />
           </div>
         </details>
       </div>
@@ -589,10 +597,10 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
         </p>
 
         {errorMessage && (
-          <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">
+          <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-sm text-[var(--status-danger-fg)]">
             <span>{errorMessage}</span>
             {(errorMessage.includes(lang === 'zh' ? '设置' : 'Settings') || errorMessage.includes('TokenDance')) && onOpenSettings && (
-              <button onClick={onOpenSettings} className="btn-secondary text-sm py-2">
+              <button type="button" onClick={onOpenSettings} className="btn-secondary text-sm py-2">
                 {lang === 'zh' ? '前往设置' : 'Open Settings'}
               </button>
             )}
@@ -645,6 +653,7 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
                     : 'AI will ask questions based on your teaching content from different perspectives'}
                 </p>
                 <button
+                  type="button"
                   onClick={handleGenerateQuestions}
                   disabled={loading}
                   className="btn-primary mt-1"
@@ -654,12 +663,13 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
               </>
             ) : (
               <>
-                <p className="flex items-center justify-center gap-2 text-sm text-amber-700 dark:text-amber-400">
+                <p className="flex items-center justify-center gap-2 text-sm text-[var(--status-warning-fg)]">
                   <AppIcon name="alert" size={17} />{lang === 'zh'
                     ? '请先完成并通过教学模拟（60 分及以上），AI 会基于合格的教学内容生成问题'
                     : 'Pass the teaching simulation with 60 or above first'}
                 </p>
                 <button
+                  type="button"
                   disabled
                   className="btn-primary opacity-50 cursor-not-allowed"
                 >
@@ -669,57 +679,105 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
             )}
           </div>
         ) : (
-          <div className="space-y-2">
-            {/* 进度提示 */}
-            <div className="flex items-center justify-between p-3 bg-[var(--bg-secondary)] rounded-lg">
+          <div className="space-y-3">
+            {/* 进度提示与重新生成角色选择 */}
+            <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-[var(--bg-secondary)] rounded-lg">
               <div className="flex items-center gap-2">
                 <span className="text-sm">
                   {lang === 'zh' ? '进度：' : 'Progress: '}
                   {currentRecord.questions.filter(q => q.passed).length} / {currentRecord.questions.length}
                 </span>
-              {isQAPracticeRecordComplete(currentRecord) && (
-                  <span className="flex items-center gap-1 text-sm text-emerald-600 dark:text-emerald-400"><AppIcon name="success" size={14} />{lang === 'zh' ? '全部通过' : 'All Passed'}</span>
+                {isQAPracticeRecordComplete(currentRecord) && (
+                  <span className="flex items-center gap-1 text-sm font-medium text-[var(--status-success-fg)]">
+                    <AppIcon name="success" size={14} />{lang === 'zh' ? '全部通过' : 'All Passed'}
+                  </span>
                 )}
               </div>
-              <button
-                onClick={handleGenerateQuestions}
-                disabled={loading}
-                className="btn-secondary text-sm"
-              >
-                {lang === 'zh' ? '重新生成问题' : 'Regenerate'}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPersonaSelector(prev => !prev)}
+                  className="btn-secondary text-sm"
+                  aria-expanded={showPersonaSelector}
+                >
+                  {showPersonaSelector
+                    ? (lang === 'zh' ? '收起角色' : 'Hide Personas')
+                    : (lang === 'zh' ? '调整角色' : 'Change Personas')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleGenerateQuestions}
+                  disabled={loading}
+                  className="btn-secondary text-sm"
+                >
+                  {lang === 'zh' ? '重新生成问题' : 'Regenerate'}
+                </button>
+              </div>
             </div>
+
+            {showPersonaSelector && (
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3 animate-fade-in">
+                <PersonaSelector
+                  lang={lang}
+                  selectedIds={selectedPersonaIds}
+                  onSelectionChange={setSelectedPersonaIds}
+                  maxSelect={PERSONA_QUESTION_COUNT}
+                  compact={false}
+                />
+                <div className="mt-3 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleGenerateQuestions}
+                    disabled={loading}
+                    className="btn-primary text-sm"
+                  >
+                    {lang === 'zh' ? '使用所选角色重新生成' : 'Regenerate with selected personas'}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* 问题列表 */}
             {currentRecord.questions.map((q, idx) => {
               const isExpanded = expandedQuestionIndex === idx
+              const draftValue = answers[idx] ?? ''
+              const isRetry = Boolean(q.userAnswer && !q.passed)
+              const personaIcon = getPersonaIconById(q.persona)
 
               return (
-              <div
-                key={idx}
-                className="overflow-hidden rounded-xl bg-[var(--bg-secondary)]"
-                data-reading-source-question-index={idx}
-              >
-                <button
-                  type="button"
-                  onClick={() => setExpandedQuestionIndex(isExpanded ? null : idx)}
-                  className="flex min-h-12 w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-[var(--bg-card)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]/50"
-                  aria-expanded={isExpanded}
+                <div
+                  key={idx}
+                  className="overflow-hidden rounded-xl bg-[var(--bg-secondary)]"
+                  data-reading-source-question-index={idx}
                 >
-                  <AppIcon name={PERSONA_ICONS[idx] || 'help'} tone={idx % 3 === 0 ? 'blue' : idx % 3 === 1 ? 'violet' : 'amber'} size={21} />
-                  <span className="min-w-0 flex-1 truncate font-medium">{q.personaName}</span>
-                  {q.passed && <span className="flex shrink-0 items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400"><AppIcon name="success" size={14} />{lang === 'zh' ? '已通过' : 'Passed'}</span>}
-                  {q.score !== undefined && !q.passed && <span className="shrink-0 text-xs text-yellow-400">{q.score}{lang === 'zh' ? '分' : ' pts'}</span>}
-                  <AppIcon name="chevronDown" tone="muted" size={17} className={`shrink-0 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setExpandedQuestionIndex(isExpanded ? null : idx)}
+                    className="flex min-h-12 w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-[var(--bg-card)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]/50"
+                    aria-expanded={isExpanded}
+                  >
+                    <AppIcon name={personaIcon.name} tone={personaIcon.tone} size={21} />
+                    <span className="min-w-0 flex-1 truncate font-medium">{q.personaName}</span>
+                    {q.passed && (
+                      <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-[var(--status-success-fg)]">
+                        <AppIcon name="success" size={14} />{lang === 'zh' ? '已通过' : 'Passed'}
+                      </span>
+                    )}
+                    {q.score !== undefined && !q.passed && (
+                      <span className="shrink-0 text-xs font-medium text-[var(--status-warning-fg)]">
+                        {q.score}{lang === 'zh' ? '分' : ' pts'}
+                      </span>
+                    )}
+                    <AppIcon name="chevronDown" tone="muted" size={17} className={`shrink-0 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} />
+                  </button>
 
-                {isExpanded && <div className="border-t border-[var(--border)] px-3 pb-3 pt-3">
-                  <MarkdownRenderer content={q.question} className="mb-2 text-sm leading-6" onQuoteSelected={onQuoteSelected} selectionSource={questionSelectionSource(currentRecord.id, idx, q.personaName)} lang={lang} />
-                  <SourceEvidence content={q.question} documentContent={book.documentContent} lang={lang} />
+                  {isExpanded && <div className="border-t border-[var(--border)] px-3 pb-3 pt-3">
+                    <MarkdownRenderer content={q.question} className="mb-2 text-sm leading-6" onQuoteSelected={onQuoteSelected} selectionSource={questionSelectionSource(currentRecord.id, idx, q.personaName)} lang={lang} />
+                    <SourceEvidence content={q.question} documentContent={book.documentContent} lang={lang} />
 
                     {q.userAnswer && q.aiReview && !q.passed && (
-                      <div className="mt-3 border border-yellow-500/30 bg-yellow-500/10 rounded-lg p-3 text-sm">
-                        <p className="font-medium text-yellow-300 mb-2">
+                      <div className="mt-3 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-3 text-sm">
+                        <p className="font-medium text-[var(--status-warning-fg)] mb-2">
                           {lang === 'zh' ? `本次回答未通过（${q.score} 分）` : `This answer did not pass (${q.score} points)`}
                         </p>
                         <p className="text-xs text-[var(--text-secondary)] mb-1">
@@ -740,15 +798,32 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
                     {!q.passed && (
                       <>
                         <textarea
-                          value={answers[idx] || q.userAnswer || ''}
+                          value={draftValue}
                           onChange={e => setAnswers(prev => ({ ...prev, [idx]: e.target.value }))}
                           maxLength={MAX_AI_ANSWER_LENGTH}
-                          placeholder={lang === 'zh' ? '根据点评重新回答...' : 'Revise your answer using the feedback...'}
+                          placeholder={
+                            isRetry
+                              ? (lang === 'zh' ? '根据 AI 点评修改你的回答，或点击“清空重写”重新作答...' : 'Revise your answer using the feedback, or click Clear & rewrite...')
+                              : (lang === 'zh' ? '请结合书籍核心观点，用自己的话回答这个问题（建议 50 字以上）...' : 'Explain in your own words based on the book (50+ characters recommended)...')
+                          }
                           className="input-field min-h-[100px] resize-y text-sm mt-3"
                         />
-                        <p className="mt-1 text-right text-xs text-[var(--text-secondary)]">
-                          {(answers[idx] || q.userAnswer || '').length.toLocaleString()} / {MAX_AI_ANSWER_LENGTH.toLocaleString()}
-                        </p>
+                        <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+                          <div>
+                            {draftValue.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setAnswers(prev => ({ ...prev, [idx]: '' }))}
+                                className="text-[var(--accent)] hover:underline"
+                              >
+                                {lang === 'zh' ? '清空重写' : 'Clear & rewrite'}
+                              </button>
+                            )}
+                          </div>
+                          <p className="tabular-nums">
+                            {draftValue.length.toLocaleString()} / {MAX_AI_ANSWER_LENGTH.toLocaleString()}
+                          </p>
+                        </div>
                       </>
                     )}
 
@@ -764,8 +839,8 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
                         <SourceEvidence content={q.aiReview} documentContent={book.documentContent} lang={lang} />
                       </div>
                     )}
-                </div>}
-              </div>
+                  </div>}
+                </div>
               )
             })}
 
@@ -776,12 +851,13 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
                   <div className="rounded-lg border border-[var(--accent)]/30 bg-[var(--accent)]/8 p-3">
                     <p className="flex items-start gap-2 text-sm text-[var(--accent)]">
                       <AppIcon name="lightbulb" tone="amber" size={16} className="mt-0.5" />{lang === 'zh'
-                        ? '请先回答所有未通过的问题，至少写一些思考内容，才能提交给 AI 评估' 
+                        ? '请先回答所有未通过的问题，至少写一些思考内容，才能提交给 AI 评估'
                         : 'Please answer all unanswered questions before submitting'}
                     </p>
                   </div>
                 )}
                 <button
+                  type="button"
                   onClick={handleSubmitAnswers}
                   disabled={!canSubmit || loading}
                   className="w-full btn-primary disabled:opacity-50 disabled:cursor-not-allowed"
@@ -790,11 +866,11 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
                 </button>
               </div>
             )}
-            
+
             {hasAnsweredAll && (
-              <div className="bg-green-500/10 border border-green-500/30 rounded-lg p-4 text-center">
+              <div className="rounded-lg border border-[var(--status-success-border)] bg-[var(--status-success-bg)] p-4 text-center">
                 <AppIcon name="sparkles" tone="green" size={38} className="mx-auto mb-2" />
-                <p className="text-green-300 font-semibold">
+                <p className="font-semibold text-[var(--status-success-fg)]">
                   {lang === 'zh' ? '恭喜！所有问题都已通过' : 'Congratulations! All questions passed'}
                 </p>
               </div>
@@ -806,108 +882,113 @@ export default function QAPractice({ book, apiKey, needsAiConfiguration = false,
       {/* 问答记录 - 默认折叠 */}
       {qaRecords.length > 0 && (
         <div className="card" ref={historyRef}>
-          <div className="flex items-center">
+          <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => setShowHistory(!showHistory)}
-              className="min-w-0 flex-1 flex items-center gap-2 rounded-lg p-2 text-left transition-colors hover:bg-[var(--bg-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]/50"
+              aria-expanded={showHistory}
+              className="min-w-0 flex-1 flex items-center justify-between gap-2 rounded-lg p-2 text-left transition-colors hover:bg-[var(--bg-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]/50"
             >
-              <h3 className="min-w-0 flex items-center gap-2 font-semibold"><AppIcon name="chart" tone="blue" size={18} />{lang === 'zh' ? '问答记录' : 'Q&A History'} ({qaRecords.length})</h3>
+              <h3 className="min-w-0 flex items-center gap-2 font-semibold">
+                <AppIcon name="chart" tone="blue" size={18} />
+                {lang === 'zh' ? '问答记录' : 'Q&A History'} ({qaRecords.length})
+              </h3>
+              <AppIcon name="chevronDown" tone="muted" size={18} className={`shrink-0 transition-transform duration-200 ${showHistory ? 'rotate-180' : ''}`} />
             </button>
             {showHistory && (
               <CopyContentButton content={qaHistoryText} lang={lang} label={lang === 'zh' ? '复制问答记录' : 'Copy Q&A records'} />
             )}
-            <button
-              type="button"
-              onClick={() => setShowHistory(!showHistory)}
-              className="inline-flex min-h-10 min-w-10 items-center justify-center mr-1 rounded-lg transition-colors hover:bg-[var(--bg-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/50"
-              aria-label={lang === 'zh' ? (showHistory ? '收起问答记录' : '展开问答记录') : (showHistory ? 'Collapse Q&A records' : 'Expand Q&A records')}
-            >
-              <AppIcon name="chevronDown" tone="muted" size={18} className={`transition-transform duration-200 ${showHistory ? 'rotate-180' : ''}`} />
-            </button>
           </div>
-          
+
           {showHistory && (
             <div className="mt-4 space-y-4 animate-fade-in">
-              {qaRecords.slice().reverse().map(record => (
-                <div
-                  key={record.id}
-                  className="bg-[var(--bg-secondary)] rounded-xl p-4"
-                  data-reading-source-kind="question"
-                  data-reading-source-id={record.id}
-                >
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-3">
-                      <span className="text-sm">
-                        {lang === 'zh' ? '通过：' : 'Passed: '}
-                        {record.questions.filter(q => q.passed).length} / {record.questions.length}
-                      </span>
-                      {isQAPracticeRecordComplete(record) && (
-                        <span className="status-badge status-finished">
-                          {lang === 'zh' ? '全部通过' : 'All Passed'}
+              {qaRecords.slice().reverse().map((record, recordIndex) => {
+                const practiceNumber = qaRecords.length - recordIndex
+                const dateLabel = new Date(record.createdAt).toLocaleDateString()
+                return (
+                  <div
+                    key={record.id}
+                    className="bg-[var(--bg-secondary)] rounded-xl p-4"
+                    data-reading-source-kind="question"
+                    data-reading-source-id={record.id}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <div className="flex items-center gap-3">
+                        <span className="text-sm font-medium">
+                          {lang === 'zh' ? `第 ${practiceNumber} 次练习 · ${dateLabel}` : `Practice #${practiceNumber} · ${dateLabel}`}
                         </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className="text-xs text-[var(--text-secondary)]">
-                        {new Date(record.createdAt).toLocaleString()}
-                      </span>
-                      <span className="text-xs text-[var(--text-secondary)]">
-                        {lang === 'zh' ? '会话' : 'Session'} {record.sessionId?.slice(-6)}
-                      </span>
+                        <span className="text-xs text-[var(--text-secondary)]">
+                          {lang === 'zh' ? '通过：' : 'Passed: '}
+                          {record.questions.filter(q => q.passed).length} / {record.questions.length}
+                        </span>
+                        {isQAPracticeRecordComplete(record) && (
+                          <span className="status-badge status-finished">
+                            {lang === 'zh' ? '全部通过' : 'All Passed'}
+                          </span>
+                        )}
+                      </div>
                       <button
+                        type="button"
                         onClick={() => handleDeleteRecord(record.id)}
                         disabled={deletingRecordIds.has(record.id)}
-                        className="text-red-400 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="text-sm text-[var(--status-danger-fg)] hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         {deletingRecordIds.has(record.id)
                           ? (lang === 'zh' ? '删除中...' : 'Deleting...')
                           : (lang === 'zh' ? '删除' : 'Delete')}
                       </button>
                     </div>
-                  </div>
-                  <div className="space-y-3">
-                    {record.questions.map((q, idx) => (
-                      <div
-                        key={idx}
-                        className={`rounded p-3 text-sm ${q.score !== undefined && !q.passed ? 'border border-yellow-500/30 bg-yellow-500/10' : 'bg-[var(--bg-card)]'}`}
-                        data-reading-source-question-index={idx}
-                      >
-                        <div className="flex items-center gap-2 mb-2">
-                          <span className="font-medium">{q.personaName}</span>
-                          {q.passed && <AppIcon name="success" tone="green" size={15} />}
-                          {q.score !== undefined && <span className={q.passed ? 'text-green-400' : 'text-yellow-400'}>{q.score}分</span>}
-                          {q.score !== undefined && !q.passed && (
-                            <span className="text-yellow-300">{lang === 'zh' ? '未通过' : 'Not passed'}</span>
-                          )}
-                        </div>
-                        <p className="text-[var(--text-secondary)] mb-2">{q.question}</p>
-                        <SourceEvidence content={q.question} documentContent={book.documentContent} lang={lang} />
-                        {getQuestionAttempts(q).map((attempt, attemptIndex) => (
-                          <div key={attemptIndex} className="mt-3 border-t border-[var(--border)] pt-3 first:mt-0 first:border-t-0 first:pt-0">
-                            <div className="mb-2 flex items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
-                              <span>{lang === 'zh' ? `第 ${attemptIndex + 1} 次回答` : `Attempt ${attemptIndex + 1}`}</span>
-                              <span className={attempt.passed ? 'text-green-400' : 'text-yellow-400'}>
-                                {attempt.score} {lang === 'zh' ? '分' : 'pts'} · {attempt.passed ? (lang === 'zh' ? '通过' : 'Passed') : (lang === 'zh' ? '未通过' : 'Not passed')}
+                    <div className="space-y-3">
+                      {record.questions.map((q, idx) => (
+                        <div
+                          key={idx}
+                          className={`rounded p-3 text-sm ${
+                            q.score !== undefined && !q.passed
+                              ? 'border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)]'
+                              : 'bg-[var(--bg-card)]'
+                          }`}
+                          data-reading-source-question-index={idx}
+                        >
+                          <div className="flex items-center gap-2 mb-2">
+                            <span className="font-medium">{q.personaName}</span>
+                            {q.passed && <AppIcon name="success" tone="green" size={15} />}
+                            {q.score !== undefined && (
+                              <span className={`font-medium ${q.passed ? 'text-[var(--status-success-fg)]' : 'text-[var(--status-warning-fg)]'}`}>
+                                {q.score}{lang === 'zh' ? '分' : ' pts'}
                               </span>
-                            </div>
-                            <p className="text-xs text-[var(--text-secondary)] mb-1">{lang === 'zh' ? '你的回答：' : 'Your answer:'}</p>
-                            <p className="mb-3 whitespace-pre-wrap">{attempt.userAnswer}</p>
-                            <div className="mb-1 flex items-center justify-between gap-2">
-                              <p className="text-xs text-[var(--text-secondary)]">
-                                {attempt.passed ? (lang === 'zh' ? 'AI 点评：' : 'AI Review:') : (lang === 'zh' ? 'AI 改进建议：' : 'AI improvement advice:')}
-                              </p>
-                              <CopyContentButton content={attempt.aiReview} lang={lang} />
-                            </div>
-                            <MarkdownRenderer content={attempt.aiReview} onQuoteSelected={onQuoteSelected} selectionSource={questionSelectionSource(record.id, idx, q.personaName)} lang={lang} />
-                            <SourceEvidence content={attempt.aiReview} documentContent={book.documentContent} lang={lang} />
+                            )}
+                            {q.score !== undefined && !q.passed && (
+                              <span className="text-[var(--status-warning-fg)]">{lang === 'zh' ? '未通过' : 'Not passed'}</span>
+                            )}
                           </div>
-                        ))}
-                      </div>
-                    ))}
+                          <p className="text-[var(--text-secondary)] mb-2">{q.question}</p>
+                          <SourceEvidence content={q.question} documentContent={book.documentContent} lang={lang} />
+                          {getQuestionAttempts(q).map((attempt, attemptIndex) => (
+                            <div key={attemptIndex} className="mt-3 border-t border-[var(--border)] pt-3 first:mt-0 first:border-t-0 first:pt-0">
+                              <div className="mb-2 flex items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
+                                <span>{lang === 'zh' ? `第 ${attemptIndex + 1} 次回答` : `Attempt ${attemptIndex + 1}`}</span>
+                                <span className={`font-medium ${attempt.passed ? 'text-[var(--status-success-fg)]' : 'text-[var(--status-warning-fg)]'}`}>
+                                  {attempt.score} {lang === 'zh' ? '分' : 'pts'} · {attempt.passed ? (lang === 'zh' ? '通过' : 'Passed') : (lang === 'zh' ? '未通过' : 'Not passed')}
+                                </span>
+                              </div>
+                              <p className="text-xs text-[var(--text-secondary)] mb-1">{lang === 'zh' ? '你的回答：' : 'Your answer:'}</p>
+                              <p className="mb-3 whitespace-pre-wrap">{attempt.userAnswer}</p>
+                              <div className="mb-1 flex items-center justify-between gap-2">
+                                <p className="text-xs text-[var(--text-secondary)]">
+                                  {attempt.passed ? (lang === 'zh' ? 'AI 点评：' : 'AI Review:') : (lang === 'zh' ? 'AI 改进建议：' : 'AI improvement advice:')}
+                                </p>
+                                <CopyContentButton content={attempt.aiReview} lang={lang} />
+                              </div>
+                              <MarkdownRenderer content={attempt.aiReview} onQuoteSelected={onQuoteSelected} selectionSource={questionSelectionSource(record.id, idx, q.personaName)} lang={lang} />
+                              <SourceEvidence content={attempt.aiReview} documentContent={book.documentContent} lang={lang} />
+                            </div>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </div>

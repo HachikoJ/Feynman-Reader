@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 type TooltipPlacement = 'top' | 'bottom' | 'left' | 'right'
@@ -19,6 +19,7 @@ interface TooltipPosition {
 
 const VIEWPORT_PADDING = 8
 const ANCHOR_GAP = 8
+const HOVER_DELAY_MS = 350
 const VALID_PLACEMENTS: TooltipPlacement[] = ['top', 'bottom', 'left', 'right']
 
 function findTooltipTarget(target: EventTarget | null): HTMLElement | null {
@@ -94,67 +95,92 @@ function calculatePosition(
 }
 
 export default function InstantTooltip() {
+  const tooltipId = useId()
   const [tooltip, setTooltip] = useState<TooltipState | null>(null)
   const [position, setPosition] = useState<TooltipPosition | null>(null)
   const tooltipRef = useRef<HTMLDivElement>(null)
   const activeAnchorRef = useRef<HTMLElement | null>(null)
+  const pendingAnchorRef = useRef<HTMLElement | null>(null)
   const suppressedAnchorRef = useRef<HTMLElement | null>(null)
+  const hoverTimerRef = useRef<number | null>(null)
+
+  const clearHoverTimer = useCallback(() => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current)
+      hoverTimerRef.current = null
+    }
+    pendingAnchorRef.current = null
+  }, [])
 
   const showTooltip = useCallback((anchor: HTMLElement) => {
     const text = readTooltipText(anchor)
     if (!text) return
+    clearHoverTimer()
     activeAnchorRef.current = anchor
     setTooltip(current => {
       if (current?.anchor === anchor && current.text === text) return current
       return { anchor, text, preferredPlacement: readPreferredPlacement(anchor) }
     })
-  }, [])
+  }, [clearHoverTimer])
 
   const hideTooltip = useCallback(() => {
+    clearHoverTimer()
     activeAnchorRef.current = null
     setTooltip(null)
     setPosition(null)
-  }, [])
+  }, [clearHoverTimer])
 
   useEffect(() => {
-    const resolveTarget = (event: PointerEvent): HTMLElement | null => {
-      const direct = findTooltipTarget(event.target)
-      if (direct) return direct
-      if (typeof document.elementFromPoint !== 'function') return null
-      return findTooltipTarget(document.elementFromPoint(event.clientX, event.clientY))
-    }
-
-    const revealTarget = (target: HTMLElement | null) => {
-      const suppressed = suppressedAnchorRef.current
-      if (suppressed && suppressed !== target) suppressedAnchorRef.current = null
-      if (!target) {
-        if (activeAnchorRef.current) hideTooltip()
+    const scheduleHoverTooltip = (target: HTMLElement) => {
+      if (activeAnchorRef.current === target) return
+      if (pendingAnchorRef.current === target) return
+      clearHoverTimer()
+      // If a tooltip is already visible on a sibling control, swap cleanly without extra wait.
+      if (activeAnchorRef.current) {
+        showTooltip(target)
         return
       }
-      if (target === suppressedAnchorRef.current) {
-        if (activeAnchorRef.current === target) hideTooltip()
-        return
-      }
-      showTooltip(target)
+      pendingAnchorRef.current = target
+      hoverTimerRef.current = window.setTimeout(() => {
+        hoverTimerRef.current = null
+        if (pendingAnchorRef.current !== target || !target.isConnected) return
+        if (suppressedAnchorRef.current === target) return
+        showTooltip(target)
+      }, HOVER_DELAY_MS)
     }
 
     const handlePointerOver = (event: PointerEvent) => {
       if (event.pointerType === 'touch') return
-      revealTarget(resolveTarget(event))
+      const target = findTooltipTarget(event.target)
+      const suppressed = suppressedAnchorRef.current
+      if (suppressed && suppressed !== target) suppressedAnchorRef.current = null
+      if (!target) {
+        if (activeAnchorRef.current || pendingAnchorRef.current) hideTooltip()
+        return
+      }
+      if (target === suppressedAnchorRef.current) {
+        if (activeAnchorRef.current === target || pendingAnchorRef.current === target) hideTooltip()
+        return
+      }
+      scheduleHoverTooltip(target)
     }
 
-    // 禁用控件可能吞掉指针事件，所以每次移动都用命中测试兜底。
-    const handlePointerMove = handlePointerOver
-
     const handlePointerOut = (event: PointerEvent) => {
-      if (event.relatedTarget) return
-      hideTooltip()
+      const fromTarget = findTooltipTarget(event.target)
+      const nextTarget = findTooltipTarget(event.relatedTarget)
+      if (fromTarget && fromTarget === nextTarget) return
+      if (!nextTarget) {
+        if (suppressedAnchorRef.current && suppressedAnchorRef.current === fromTarget) {
+          suppressedAnchorRef.current = null
+        }
+        hideTooltip()
+      }
     }
 
     const handlePointerDown = (event: PointerEvent) => {
-      const target = resolveTarget(event)
+      const target = findTooltipTarget(event.target)
       if (target) suppressedAnchorRef.current = target
-      if (activeAnchorRef.current) hideTooltip()
+      if (activeAnchorRef.current || pendingAnchorRef.current) hideTooltip()
     }
 
     const handleFocusIn = (event: FocusEvent) => {
@@ -175,7 +201,6 @@ export default function InstantTooltip() {
     }
 
     document.addEventListener('pointerover', handlePointerOver)
-    document.addEventListener('pointermove', handlePointerMove)
     document.addEventListener('pointerout', handlePointerOut)
     document.addEventListener('pointerdown', handlePointerDown, true)
     document.addEventListener('focusin', handleFocusIn)
@@ -185,8 +210,8 @@ export default function InstantTooltip() {
     window.addEventListener('scroll', hideTooltip, true)
 
     return () => {
+      clearHoverTimer()
       document.removeEventListener('pointerover', handlePointerOver)
-      document.removeEventListener('pointermove', handlePointerMove)
       document.removeEventListener('pointerout', handlePointerOut)
       document.removeEventListener('pointerdown', handlePointerDown, true)
       document.removeEventListener('focusin', handleFocusIn)
@@ -195,7 +220,22 @@ export default function InstantTooltip() {
       window.removeEventListener('resize', hideTooltip)
       window.removeEventListener('scroll', hideTooltip, true)
     }
-  }, [hideTooltip, showTooltip])
+  }, [clearHoverTimer, hideTooltip, showTooltip])
+
+  // Bind aria-describedby to the active anchor while the tooltip is open.
+  useEffect(() => {
+    if (!tooltip) return
+    const { anchor } = tooltip
+    const previous = anchor.getAttribute('aria-describedby')
+    const tokens = new Set((previous || '').split(/\s+/).filter(Boolean))
+    tokens.add(tooltipId)
+    anchor.setAttribute('aria-describedby', Array.from(tokens).join(' '))
+
+    return () => {
+      if (previous === null) anchor.removeAttribute('aria-describedby')
+      else anchor.setAttribute('aria-describedby', previous)
+    }
+  }, [tooltip, tooltipId])
 
   useLayoutEffect(() => {
     if (!tooltip || !tooltipRef.current) return
@@ -225,6 +265,7 @@ export default function InstantTooltip() {
 
   return createPortal(
     <div
+      id={tooltipId}
       ref={tooltipRef}
       role="tooltip"
       className="instant-tooltip"

@@ -28,6 +28,7 @@ export function VirtualList<T>({
   testId
 }: VirtualListProps<T>) {
   const containerRef = useRef<HTMLDivElement>(null)
+  const endReachedLatchedRef = useRef(false)
   const [scrollTop, setScrollTop] = useState(0)
   const containerHeight = height
 
@@ -40,9 +41,9 @@ export function VirtualList<T>({
   const itemPositions = useMemo(() => {
     let currentOffset = 0
     return items.map((item, index) => {
-      const height = getItemHeight(item, index)
-      const position = { offset: currentOffset, height }
-      currentOffset += height
+      const computedHeight = getItemHeight(item, index)
+      const position = { offset: currentOffset, height: computedHeight }
+      currentOffset += computedHeight
       return position
     })
   }, [items, getItemHeight])
@@ -50,6 +51,20 @@ export function VirtualList<T>({
   // 总高度
   const totalHeight = itemPositions[itemPositions.length - 1]?.offset +
                       itemPositions[itemPositions.length - 1]?.height || 0
+
+  // 列表条目减少时将 scrollTop 夹紧到有效范围内，避免停留在空白区域。
+  useEffect(() => {
+    const maxScrollTop = Math.max(0, totalHeight - containerHeight)
+    if (scrollTop > maxScrollTop) {
+      setScrollTop(maxScrollTop)
+      if (containerRef.current) containerRef.current.scrollTop = maxScrollTop
+    }
+  }, [totalHeight, containerHeight, scrollTop])
+
+  // 当数据条数变化时解除触底锁存，允许下一次触底继续加载。
+  useEffect(() => {
+    endReachedLatchedRef.current = false
+  }, [items.length])
 
   // 计算可见范围
   const { startIndex, endIndex } = useMemo(() => {
@@ -75,12 +90,17 @@ export function VirtualList<T>({
     return { startIndex: start, endIndex: end }
   }, [scrollTop, itemPositions, items.length, containerHeight, overscan])
 
-  // 检查是否滚动到底部
+  // 检查是否滚动到底部（带锁存，防止同一次触底反复触发）
   useEffect(() => {
     if (!onEndReached) return
 
     const isNearBottom = totalHeight - scrollTop - containerHeight < endReachedThreshold
-    if (isNearBottom && items.length > 0) {
+    if (!isNearBottom) {
+      endReachedLatchedRef.current = false
+      return
+    }
+    if (items.length > 0 && !endReachedLatchedRef.current) {
+      endReachedLatchedRef.current = true
       onEndReached()
     }
   }, [scrollTop, totalHeight, containerHeight, onEndReached, endReachedThreshold, items.length])
@@ -151,10 +171,19 @@ export function SimpleVirtualList<T>({
   className = '',
   getItemKey
 }: SimpleVirtualListProps<T>) {
+  const containerRef = useRef<HTMLDivElement>(null)
   const [scrollTop, setScrollTop] = useState(0)
 
   const totalHeight = items.length * itemHeight
   const containerHeight = visibleCount * itemHeight
+
+  useEffect(() => {
+    const maxScrollTop = Math.max(0, totalHeight - containerHeight)
+    if (scrollTop > maxScrollTop) {
+      setScrollTop(maxScrollTop)
+      if (containerRef.current) containerRef.current.scrollTop = maxScrollTop
+    }
+  }, [totalHeight, containerHeight, scrollTop])
 
   const startIndex = Math.max(0, Math.floor(scrollTop / itemHeight) - 1)
   const endIndex = Math.min(
@@ -168,6 +197,7 @@ export function SimpleVirtualList<T>({
 
   return (
     <div
+      ref={containerRef}
       className={`overflow-auto ${className}`}
       style={{ height: containerHeight }}
       onScroll={handleScroll}
@@ -212,14 +242,15 @@ export function useVirtualScroll(options: {
   const totalHeight = itemCount * itemHeight
 
   const visibleRange = useMemo(() => {
-    const startIndex = Math.max(0, Math.floor(scrollTop / itemHeight) - overscan)
+    const clampedScrollTop = Math.min(scrollTop, Math.max(0, totalHeight - containerHeight))
+    const startIndex = Math.max(0, Math.floor(clampedScrollTop / itemHeight) - overscan)
     const endIndex = Math.min(
       itemCount - 1,
-      Math.ceil((scrollTop + containerHeight) / itemHeight) + overscan
+      Math.ceil((clampedScrollTop + containerHeight) / itemHeight) + overscan
     )
 
-    return { startIndex, endIndex, visibleCount: endIndex - startIndex + 1 }
-  }, [scrollTop, itemHeight, containerHeight, itemCount, overscan])
+    return { startIndex, endIndex, visibleCount: Math.max(0, endIndex - startIndex + 1) }
+  }, [scrollTop, totalHeight, itemHeight, containerHeight, itemCount, overscan])
 
   return {
     scrollTop,

@@ -66,9 +66,9 @@ function kindLabel(kind: string, lang: Language): string {
 }
 
 function kindClass(kind: string): string {
-  if (kind === 'api') return 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+  if (kind === 'api') return 'bg-[var(--status-success-bg,rgba(22,163,74,0.14))] text-[var(--status-success-fg,#15803d)]'
   if (kind === 'export') return 'bg-[var(--accent)]/15 text-[var(--accent)]'
-  return 'bg-red-500/10 text-red-600 dark:text-red-300'
+  return 'bg-[var(--status-danger-bg,rgba(220,38,38,0.1))] text-[var(--status-danger-fg,#b91c1c)]'
 }
 
 function groupTitle(kind: ImportAdapterKind, lang: Language): string {
@@ -137,6 +137,19 @@ export default function HighlightImportDialog({ lang, targetBookId, onImported, 
   }
 
   useTaskDialogFocus(dialogRef)
+
+  useEffect(() => {
+    const handleWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      if (importInFlightRef.current) return
+      event.preventDefault()
+      abortRef.current?.abort()
+      weReadAbortRef.current?.abort()
+      onClose()
+    }
+    window.addEventListener('keydown', handleWindowKeyDown)
+    return () => window.removeEventListener('keydown', handleWindowKeyDown)
+  }, [onClose])
 
   useEffect(() => () => {
     abortRef.current?.abort()
@@ -888,7 +901,7 @@ export default function HighlightImportDialog({ lang, targetBookId, onImported, 
           )}
 
           {error && (
-            <div role="alert" className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-700 dark:text-red-300">
+            <div role="alert" className="mt-4 rounded-lg border border-[var(--status-danger-border,rgba(220,38,38,0.35))] bg-[var(--status-danger-bg,rgba(220,38,38,0.1))] p-3 text-sm text-[var(--status-danger-fg,#b91c1c)]">
               {error}
             </div>
           )}
@@ -923,20 +936,17 @@ export default function HighlightImportDialog({ lang, targetBookId, onImported, 
               </div>
             </details>
           )}
-        </div>
-
-        <div className="product-dialog-footer flex-wrap">
-          <div className="mr-auto flex w-full min-w-0 basis-full flex-1 flex-col gap-2 sm:w-auto sm:basis-auto sm:flex-row sm:items-center">
-            {tab !== 'platforms' && pending.length > 0 && (
-              <>
-                <label htmlFor="highlight-import-target" className="shrink-0 text-xs text-[var(--text-secondary)]">
+          {tab !== 'platforms' && pending.length > 0 && (
+            <div className="product-dialog-section mt-4 space-y-3">
+              <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                <label htmlFor="highlight-import-target" className="shrink-0 text-xs font-medium text-[var(--text-secondary)]">
                   {lang === 'zh' ? '关联书籍' : 'Linked book'}
                 </label>
                 <select
                   id="highlight-import-target"
                   value={targetId || '__new__'}
                   onChange={event => setTargetId(event.target.value === '__new__' ? '' : event.target.value)}
-                  className="input-field w-full min-w-0 flex-1 truncate !py-1.5 text-sm"
+                  className="input-field w-full min-w-0 flex-1 truncate !py-2 text-sm"
                 >
                   <option value="__new__">
                     {lang === 'zh'
@@ -947,29 +957,32 @@ export default function HighlightImportDialog({ lang, targetBookId, onImported, 
                     <option key={book.id} value={book.id}>{book.name}</option>
                   ))}
                 </select>
-              </>
-            )}
-            {tab !== 'platforms' && pending.length > 0 && !targetId && (
-              <div className="flex w-full min-w-0 flex-1 flex-col gap-2 md:flex-row">
-                <input
-                  type="text"
-                  value={bookTitle}
-                  onChange={event => setBookTitle(event.target.value)}
-                  className="input-field min-w-0 flex-1 !py-1.5 text-sm"
-                  placeholder={lang === 'zh' ? '书名（必填）' : 'Book title (required)'}
-                  aria-label={lang === 'zh' ? '新书书名' : 'New book title'}
-                />
-                <input
-                  type="text"
-                  value={bookAuthor}
-                  onChange={event => setBookAuthor(event.target.value)}
-                  className="input-field min-w-0 flex-1 !py-1.5 text-sm"
-                  placeholder={lang === 'zh' ? '作者（可选）' : 'Author (optional)'}
-                  aria-label={lang === 'zh' ? '新书作者' : 'New book author'}
-                />
               </div>
-            )}
-          </div>
+              {!targetId && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    value={bookTitle}
+                    onChange={event => setBookTitle(event.target.value)}
+                    className="input-field min-w-0 !py-2 text-sm"
+                    placeholder={lang === 'zh' ? '书名（必填）' : 'Book title (required)'}
+                    aria-label={lang === 'zh' ? '新书书名' : 'New book title'}
+                  />
+                  <input
+                    type="text"
+                    value={bookAuthor}
+                    onChange={event => setBookAuthor(event.target.value)}
+                    className="input-field min-w-0 !py-2 text-sm"
+                    placeholder={lang === 'zh' ? '作者（可选）' : 'Author (optional)'}
+                    aria-label={lang === 'zh' ? '新书作者' : 'New book author'}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="product-dialog-footer justify-end">
           <button type="button" onClick={handleClose} disabled={importing} className="btn-secondary disabled:cursor-not-allowed disabled:opacity-50">
             {lang === 'zh' ? '关闭' : 'Close'}
           </button>

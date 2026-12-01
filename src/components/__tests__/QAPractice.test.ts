@@ -1,5 +1,7 @@
 import {
   appendQuestionAttempt,
+  buildInitialDraftAnswers,
+  buildQAProgressRecords,
   getBestPassedTeachingRecord,
   getQuestionAttempts,
   haveAnswersForUnpassedQuestions,
@@ -48,6 +50,80 @@ describe('Q&A submission readiness', () => {
     ]
 
     expect(haveAnswersForUnpassedQuestions(questions, { 1: '问题二的回答' })).toBe(false)
+  })
+
+  it('treats an explicitly cleared retry draft as empty even when a previous failed answer exists', () => {
+    const questions: QAPracticeRecord['questions'] = [
+      { persona: 'elementary', personaName: '初学者', question: '问题一', passed: true, score: 80 },
+      { persona: 'professional', personaName: '职场新人', question: '问题二', passed: false, score: 45, userAnswer: '旧失败回答' }
+    ]
+
+    expect(haveAnswersForUnpassedQuestions(questions, { 1: '' })).toBe(false)
+    expect(buildInitialDraftAnswers({
+      id: 'rec-1',
+      bookId: 'book-1',
+      allPassed: false,
+      createdAt: 1,
+      updatedAt: 2,
+      questions
+    })).toEqual({ 1: '旧失败回答' })
+  })
+})
+
+describe('Q&A progress records', () => {
+  it('includes failed and 0-score attempts without fabricating sub-dimension scores', () => {
+    const records: QAPracticeRecord[] = [
+      {
+        id: 'qa-failed',
+        bookId: 'book-1',
+        allPassed: false,
+        createdAt: 10,
+        updatedAt: 11,
+        questions: [
+          { persona: 'elementary', personaName: '小学生', question: 'Q1', score: 0, passed: false },
+          { persona: 'professional', personaName: '职场人士', question: 'Q2', score: 40, passed: false }
+        ]
+      },
+      {
+        id: 'qa-unscored',
+        bookId: 'book-1',
+        allPassed: false,
+        createdAt: 12,
+        updatedAt: 12,
+        questions: [
+          { persona: 'elementary', personaName: '小学生', question: 'Q1' }
+        ]
+      },
+      {
+        id: 'qa-passed',
+        bookId: 'book-1',
+        allPassed: true,
+        createdAt: 20,
+        updatedAt: 21,
+        questions: [
+          { persona: 'elementary', personaName: '小学生', question: 'Q1', score: 80, passed: true },
+          { persona: 'professional', personaName: '职场人士', question: 'Q2', score: 80, passed: true },
+          { persona: 'scientist', personaName: '科学家', question: 'Q3', score: 80, passed: true }
+        ]
+      }
+    ]
+
+    const progress = buildQAProgressRecords(records)
+    expect(progress).toHaveLength(2)
+    expect(progress[0]).toMatchObject({
+      id: 'qa-failed',
+      type: 'qa',
+      passed: false,
+      scores: { overall: 20 }
+    })
+    expect(progress[0].scores?.accuracy).toBeUndefined()
+    expect(progress[0].scores?.completeness).toBeUndefined()
+    expect(progress[0].scores?.clarity).toBeUndefined()
+    expect(progress[1]).toMatchObject({
+      id: 'qa-passed',
+      passed: true,
+      scores: { overall: 80 }
+    })
   })
 })
 

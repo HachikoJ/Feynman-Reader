@@ -29,8 +29,14 @@ it('starts with the latest note and accepts a short explanation', () => {
   expect(button).toBeEnabled()
   fireEvent.click(button)
   const request = (listener.mock.calls[0][0] as CustomEvent<AssistantOpenRequest>).detail
-  expect(request).toMatchObject({ bookId: book.id, source: { kind: 'note', recordId: 'latest' } })
-  expect(request.prompt).toContain('再只问一个具体问题，等待我回答')
+  expect(request).toMatchObject({
+    bookId: book.id,
+    source: { kind: 'note', recordId: 'latest' },
+    practice: true,
+    autoSend: true
+  })
+  expect(request.systemInstruction).toContain('再只问一个具体问题，等待我回答')
+  expect(request.prompt).not.toContain('请陪我完成一次围绕一个知识点的费曼练习')
   expect(request.prompt).toContain('我理解为先不看答案，尝试自己解释。')
   expect(request.prompt).not.toContain('相关关系需要进一步验证')
   expect(onClose).toHaveBeenCalledTimes(1)

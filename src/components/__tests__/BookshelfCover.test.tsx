@@ -59,12 +59,12 @@ describe('bookshelf cover editing', () => {
   })
   afterEach(() => { globalThis.FileReader = originalReader })
 
-  it('keeps book-file import inside the single Add Book entry', () => {
+  it('exposes top-level e-book import alongside Add Book with accurate format labels', () => {
     render(<Bookshelf lang="zh" onSelectBook={jest.fn()} />)
 
-    expect(screen.queryByRole('button', { name: '导入书籍' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('import-ebook-button')).toBeEnabled()
     fireEvent.click(screen.getByTestId('add-book-button'))
-    expect(screen.getByRole('button', { name: '导入 EPUB / MOBI / PDF' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '导入 EPUB / MOBI / PDF / TXT / MD' })).toBeEnabled()
   })
 
   it('sends explicit clearing values for cover, author, description, and all tags', async () => {

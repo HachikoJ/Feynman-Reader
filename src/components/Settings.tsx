@@ -23,6 +23,7 @@ import {
   LogIn,
   Mail,
   MessageCircle,
+  Monitor,
   Moon,
   Pencil,
   Quote,
@@ -71,7 +72,6 @@ import TokenDanceLogo from './TokenDanceLogo'
 import { Language, t } from '@/lib/i18n'
 import { privacyPolicyContent } from '@/lib/privacyPolicy'
 import { defaultQuotesZh, defaultQuotesEn, localizePresetQuotes } from './LoadingQuotes'
-import MarkdownRenderer from './MarkdownRenderer'
 import { LAST_BACKUP_AT_KEY } from '@/lib/backupReminder'
 import { validateApiKey } from '@/lib/validation'
 import { DEEPSEEK_API_KEY_INVALID, validateDeepSeekApiKey } from '@/lib/deepseek'
@@ -83,6 +83,7 @@ import { DEEPSEEK_OFFICIAL_CHANNEL_SUNSET } from '@/lib/deepseek'
 import { isAIConfigurationComplete } from '@/lib/startupPrompt'
 import { useAccountAccess } from './AuthGuard'
 import { DEFAULT_READER_FONT_SIZE, MIN_READER_FONT_SIZE, MAX_READER_FONT_SIZE, readReaderFontSize, storeReaderFontSize } from '@/lib/readingAppearance'
+import { WORKSPACE_APPEARANCE_KEY } from '@/lib/workspaceAppearance'
 
 // Keep tests and older integrations that mock the store without the scoped
 // helper working; production uses the settings-only queue.
@@ -190,7 +191,7 @@ export default function Settings({
   const [confirmingApiKeyDeletion, setConfirmingApiKeyDeletion] = useState(false)
   const [showAiConfiguration, setShowAiConfiguration] = useState(true)
   const [showConsentPolicy, setShowConsentPolicy] = useState(false)
-  const [hasReadConsentPolicy, setHasReadConsentPolicy] = useState(false)
+  const [themeMode, setThemeMode] = useState<'light' | 'dark' | 'system'>('light')
   const [newQuoteText, setNewQuoteText] = useState('')
   const [newQuoteAuthor, setNewQuoteAuthor] = useState('')
   const [showQuoteManager, setShowQuoteManager] = useState(false)
@@ -233,8 +234,10 @@ export default function Settings({
   } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const apiKeyInputRef = useRef<HTMLInputElement>(null)
-  const aiConsentRef = useRef<HTMLInputElement>(null)
-  const consentPolicyScrollRef = useRef<HTMLDivElement>(null)
+  const aiConsentRef = useRef<HTMLButtonElement>(null)
+  const consentAcceptRef = useRef<HTMLButtonElement>(null)
+  const paymentPollTimerRef = useRef<number | null>(null)
+  const isMountedRef = useRef(true)
 
   // P0 新增：IndexedDB 相关状态
   const [dbInfo, setDbInfo] = useState<{
@@ -269,7 +272,27 @@ export default function Settings({
   }
 
   useEffect(() => {
+    isMountedRef.current = true
     setReaderFontSize(readReaderFontSize())
+    try {
+      const savedAppearance = JSON.parse(localStorage.getItem(WORKSPACE_APPEARANCE_KEY) ?? 'null')
+      if (savedAppearance && typeof savedAppearance === 'object' && savedAppearance.followSystem === true) {
+        setThemeMode('system')
+      } else {
+        const currentTheme = getSettings().theme
+        setThemeMode(currentTheme === 'dark' ? 'dark' : 'light')
+      }
+    } catch {
+      const currentTheme = getSettings().theme
+      setThemeMode(currentTheme === 'dark' ? 'dark' : 'light')
+    }
+    return () => {
+      isMountedRef.current = false
+      if (paymentPollTimerRef.current !== null) {
+        window.clearTimeout(paymentPollTimerRef.current)
+        paymentPollTimerRef.current = null
+      }
+    }
   }, [])
 
   useEffect(() => {
@@ -722,20 +745,33 @@ export default function Settings({
       setCreatingTokendancePayment(true)
       setApiKeyConsentError(null)
       const session = await createTokendancePaymentSession(settings.apiKey, amount)
+      if (!isMountedRef.current) return
       setTokendancePayment(session)
+      if (paymentPollTimerRef.current !== null) {
+        window.clearTimeout(paymentPollTimerRef.current)
+        paymentPollTimerRef.current = null
+      }
       const startedAt = Date.now()
       const poll = async () => {
-        if (!session || Date.now() - startedAt > 10 * 60 * 1000) return
+        paymentPollTimerRef.current = null
+        if (!isMountedRef.current || !session || Date.now() - startedAt > 10 * 60 * 1000) return
         try {
           const current = await getTokendancePaymentSession(settings.apiKey, session.status_url)
+          if (!isMountedRef.current) return
           setTokendancePayment(current)
           if (current.status === 'paid') await handleTokendanceBalance()
-          else if (current.status === 'pending') window.setTimeout(poll, 3000)
+          else if (current.status === 'pending' && isMountedRef.current) {
+            paymentPollTimerRef.current = window.setTimeout(poll, 3000)
+          }
         } catch (error) {
-          setApiKeyConsentError(error instanceof Error ? error.message : 'Unable to check payment status.')
+          if (isMountedRef.current) {
+            setApiKeyConsentError(error instanceof Error ? error.message : 'Unable to check payment status.')
+          }
         }
       }
-      window.setTimeout(poll, 3000)
+      if (session.status === 'pending') {
+        paymentPollTimerRef.current = window.setTimeout(poll, 3000)
+      }
     } catch (error) {
       setApiKeyConsentError(error instanceof Error ? error.message : 'Unable to create payment session.')
     } finally {
@@ -865,6 +901,42 @@ export default function Settings({
     }
   }
 
+  const handleThemeModeChange = async (mode: 'light' | 'dark' | 'system') => {
+    setThemeMode(mode)
+    try {
+      const existing = JSON.parse(localStorage.getItem(WORKSPACE_APPEARANCE_KEY) ?? '{}')
+      const base = existing && typeof existing === 'object' ? existing : {}
+      if (mode === 'system') {
+        localStorage.setItem(WORKSPACE_APPEARANCE_KEY, JSON.stringify({ ...base, followSystem: true }))
+        const prefersDark = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches
+        document.documentElement.setAttribute('data-theme', prefersDark ? 'dark' : 'light')
+        window.dispatchEvent(new CustomEvent('feynman-mac-appearance-sync', { detail: { followSystem: true } }))
+        return
+      }
+      localStorage.setItem(WORKSPACE_APPEARANCE_KEY, JSON.stringify({ ...base, followSystem: false, theme: mode }))
+      window.dispatchEvent(new CustomEvent('feynman-mac-appearance-sync', { detail: { followSystem: false, theme: mode } }))
+    } catch {
+      // Ignore storage errors and continue persisting theme setting.
+    }
+    if (mode === 'light' || mode === 'dark') {
+      await persistQuickSetting('theme', mode)
+    }
+  }
+
+  const persistQuotes = async (nextQuotes: CustomQuote[], message?: string) => {
+    updateSetting('quotes', nextQuotes)
+    try {
+      const persisted = { ...getSettings(), quotes: nextQuotes }
+      saveSettings(persisted)
+      await flushSettingsWrites()
+      onSettingsChange(persisted)
+      if (message) setQuoteStatus(message)
+    } catch (error) {
+      logger.error('Failed to persist quotes:', error)
+      setQuoteStatus(settings.language === 'zh' ? '金句保存失败，请重试。' : 'Failed to save quotes. Please try again.')
+    }
+  }
+
   const addQuote = () => {
     if (!newQuoteText.trim()) return
     const newQuote: CustomQuote = {
@@ -872,18 +944,18 @@ export default function Settings({
       author: newQuoteAuthor.trim() || (settings.language === 'zh' ? '自定义' : 'Custom'),
       isPreset: false
     }
-    updateSetting('quotes', [newQuote, ...settings.quotes])
     setNewQuoteText('')
     setNewQuoteAuthor('')
-    setQuoteStatus(settings.language === 'zh'
-      ? '金句已添加到顶部，请点击“保存设置”完成保存。'
-      : 'Quote added to the top. Click “Save Settings” to finish saving.')
+    void persistQuotes(
+      [newQuote, ...settings.quotes],
+      settings.language === 'zh' ? '金句已添加并自动保存。' : 'Quote added and saved.'
+    )
   }
 
   const removeQuote = (index: number) => {
     setQuoteStatus(null)
     const updated = settings.quotes.filter((_, i) => i !== index)
-    updateSetting('quotes', updated)
+    void persistQuotes(updated)
   }
 
   const startEdit = (index: number) => {
@@ -902,10 +974,10 @@ export default function Settings({
       text: editText.trim(),
       author: editAuthor.trim() || (settings.language === 'zh' ? '未知' : 'Unknown')
     }
-    updateSetting('quotes', updated)
     setEditingIndex(null)
     setEditText('')
     setEditAuthor('')
+    void persistQuotes(updated)
   }
 
   const cancelEdit = () => {
@@ -916,10 +988,10 @@ export default function Settings({
 
   const resetToDefault = () => {
     const defaultQuotes = settings.language === 'zh' ? defaultQuotesZh : defaultQuotesEn
-    updateSetting('quotes', [...defaultQuotes])
-    setQuoteStatus(settings.language === 'zh'
-      ? '已恢复默认金句，关闭弹窗后请点击“保存设置”。'
-      : 'Default quotes restored. Close this dialog and select “Save Settings”.')
+    void persistQuotes(
+      [...defaultQuotes],
+      settings.language === 'zh' ? '已恢复默认金句并自动保存。' : 'Default quotes restored and saved.'
+    )
   }
 
   const recordBackupCompleted = () => {
@@ -1155,15 +1227,7 @@ export default function Settings({
   const openConsentPolicy = () => {
     setApiKeyConsentError(null)
     setApiActionStatus(null)
-    setHasReadConsentPolicy(false)
     setShowConsentPolicy(true)
-    requestAnimationFrame(() => {
-      const container = consentPolicyScrollRef.current
-      if (!container) return
-
-      container.scrollTop = 0
-      setHasReadConsentPolicy(container.scrollHeight <= container.clientHeight)
-    })
   }
 
   const closeConsentPolicy = () => {
@@ -1185,26 +1249,27 @@ export default function Settings({
     if (!settings.aiDataConsent) openConsentPolicy()
   }
 
-  const handleConsentPolicyScroll = (event: React.UIEvent<HTMLDivElement>) => {
-    const container = event.currentTarget
-    setHasReadConsentPolicy(
-      container.scrollTop + container.clientHeight >= container.scrollHeight - 8
-    )
-  }
-
   const acceptConsentPolicy = async () => {
-    if (updatingAiPrivacy || !hasReadConsentPolicy) return
-    setSettings(current => ({ ...current, aiDataConsent: true }))
-    setSaved(false)
-    if (settings.apiKey.trim()) setApiKeyConsentError(null)
-    setApiActionStatus(
-      tokendanceOAuthLoading
-        ? (settings.language === 'zh' ? '已确认数据传输，正在接收 TokenDance 授权。' : 'Data transfer confirmed. Receiving TokenDance authorization.')
-        : !settings.apiKey.trim() && activeProvider === 'tokendance'
-          ? (settings.language === 'zh' ? '已确认数据传输，还需完成 TokenDance AI Key 授权。' : 'Data transfer confirmed. TokenDance AI key authorization is still required.')
-          : (settings.language === 'zh' ? '已确认数据传输，请点击“验证并启用 AI”完成配置。' : 'Data transfer confirmed. Select Verify and enable AI to complete setup.')
+    if (updatingAiPrivacy) return
+    if (tokendanceOAuthLoading) {
+      setSettings(current => ({ ...current, aiDataConsent: true }))
+      setSaved(false)
+      setApiActionStatus(settings.language === 'zh'
+        ? '已确认数据传输，正在接收 TokenDance 授权。'
+        : 'Data transfer confirmed. Receiving TokenDance authorization.')
+      setShowConsentPolicy(false)
+      return
+    }
+
+    const ok = await persistAiPrivacySettings(
+      { aiDataConsent: true },
+      !settings.apiKey.trim() && activeProvider === 'tokendance'
+        ? (settings.language === 'zh' ? '已保存数据传输同意，还需完成 TokenDance AI Key 授权。' : 'Data transfer consent saved. TokenDance AI key authorization is still required.')
+        : (settings.language === 'zh' ? '已保存数据传输同意，请点击“验证并启用 AI”完成配置。' : 'Data transfer consent saved. Select Verify and enable AI to complete setup.')
     )
-    setShowConsentPolicy(false)
+    if (ok) {
+      setShowConsentPolicy(false)
+    }
   }
 
   const handleDeleteApiKey = async () => {
@@ -1280,12 +1345,12 @@ export default function Settings({
       )}
 
       {quickSettingError && (
-        <div role="alert" className="mb-4 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-600 dark:text-red-300">
+        <div role="alert" className="mb-4 rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-sm text-[var(--status-danger-fg)]">
           {quickSettingError}
         </div>
       )}
       {tokendanceOAuthNotice && (
-        <div role="status" className="mb-4 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300">
+        <div role="status" className="mb-4 flex items-start gap-2 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-3 text-sm text-[var(--status-warning-fg)]">
           <CircleX size={17} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span>{tokendanceOAuthNotice}</span>
         </div>
@@ -1295,21 +1360,43 @@ export default function Settings({
         <section aria-labelledby="settings-appearance">
           <h2 id="settings-appearance" className={styles.sectionTitle}>{lang === 'zh' ? '外观' : 'Appearance'}</h2>
           <div className={`mac-surface ${styles.preferenceRows}`}>
-            <div className={styles.preferenceRow}>
-              <b>{lang === 'zh' ? '颜色模式' : 'Color mode'}</b>
-              <button
-                type="button"
-                onClick={() => void persistQuickSetting('theme', settings.theme === 'dark' ? 'light' : 'dark')}
-                disabled={savingQuickSetting || saving || updatingAiPrivacy}
-                className={`mac-glass ${styles.rowControl} ${styles.rowAction}`}
-                aria-label={settings.theme === 'dark'
-                  ? (lang === 'zh' ? '切换至浅色主题' : 'Switch to light theme')
-                  : (lang === 'zh' ? '切换至深色主题' : 'Switch to dark theme')}
-              >
-                {settings.theme === 'dark' ? <Moon size={16} aria-hidden="true" /> : <Sun size={16} aria-hidden="true" />}
-                {settings.theme === 'dark' ? (lang === 'zh' ? '深色' : 'Dark') : (lang === 'zh' ? '浅色' : 'Light')}
-              </button>
-            </div>
+            {!appearanceControls && (
+              <div className={styles.preferenceRow}>
+                <b>{lang === 'zh' ? '外观模式' : 'Appearance'}</b>
+                <div className="mac-theme-segment" role="group" aria-label={lang === 'zh' ? '外观模式' : 'Appearance mode'}>
+                  <button
+                    type="button"
+                    className="mac-theme-segment-btn"
+                    aria-pressed={themeMode === 'light'}
+                    disabled={savingQuickSetting || saving || updatingAiPrivacy}
+                    onClick={() => void handleThemeModeChange('light')}
+                  >
+                    <Sun size={14} aria-hidden="true" />
+                    <span>{lang === 'zh' ? '浅色' : 'Light'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mac-theme-segment-btn"
+                    aria-pressed={themeMode === 'dark'}
+                    disabled={savingQuickSetting || saving || updatingAiPrivacy}
+                    onClick={() => void handleThemeModeChange('dark')}
+                  >
+                    <Moon size={14} aria-hidden="true" />
+                    <span>{lang === 'zh' ? '深色' : 'Dark'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mac-theme-segment-btn"
+                    aria-pressed={themeMode === 'system'}
+                    disabled={savingQuickSetting || saving || updatingAiPrivacy}
+                    onClick={() => void handleThemeModeChange('system')}
+                  >
+                    <Monitor size={14} aria-hidden="true" />
+                    <span>{lang === 'zh' ? '跟随系统' : 'System'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
             <div className={styles.preferenceRow}>
               <b>{lang === 'zh' ? '界面语言' : 'Interface language'}</b>
               <button
@@ -1353,7 +1440,7 @@ export default function Settings({
                 <output htmlFor="settings-reader-font-size" aria-hidden="true">{readerFontSize} px</output>
               </div>
             </div>
-            {!localOnlyMode && (
+            {!localOnlyMode ? (
               <a href="/account?tab=quotes" className={`${styles.preferenceRow} ${styles.rowAction}`}>
                 <span className="inline-flex min-w-0 items-center gap-2.5">
                   <Quote size={17} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
@@ -1361,17 +1448,25 @@ export default function Settings({
                 </span>
                 <ArrowUpRight size={16} className="shrink-0 text-[var(--text-secondary)]" aria-hidden="true" />
               </a>
+            ) : (
+              <button type="button" onClick={() => setShowQuoteManager(true)} className={`${styles.preferenceRow} ${styles.rowAction} w-full text-left`}>
+                <span className="inline-flex min-w-0 items-center gap-2.5">
+                  <Quote size={17} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                  <span><b>{lang === 'zh' ? '金句管理' : 'Quote manager'}</b><small>{lang === 'zh' ? '管理本地加载金句（即时保存）' : 'Manage local loading quotes (auto-saved)'}</small></span>
+                </span>
+                <ArrowUpRight size={16} className="shrink-0 text-[var(--text-secondary)]" aria-hidden="true" />
+              </button>
             )}
           </div>
         </section>
 
         <section aria-labelledby="settings-ai">
           <h2 id="settings-ai" className={styles.sectionTitle}>{lang === 'zh' ? 'AI 配置' : 'AI configuration'}</h2>
-          <div className={`mac-surface p-4 sm:p-5 ${activeProvider === 'tokendance' ? 'tokendance-surface' : ''}`}>
+          <div className="mac-surface p-4 sm:p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold">{lang === 'zh' ? 'AI 接入渠道' : 'AI provider'}</h3>
             <div className="flex flex-wrap items-center gap-2">
-              <span className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold ${aiConfigurationComplete ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'}`}>
+              <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-semibold ${aiConfigurationComplete ? 'border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-fg)]' : 'border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] text-[var(--status-warning-fg)]'}`}>
                 {aiConfigurationComplete ? <Check size={14} aria-hidden="true" /> : hasSignedInAccount ? <AlertTriangle size={14} aria-hidden="true" /> : <LogIn size={14} aria-hidden="true" />}
               {checkingAccount
                   ? (lang === 'zh' ? '正在读取账号' : 'Checking account')
@@ -1444,17 +1539,17 @@ export default function Settings({
           {(!aiConfigurationComplete || showAiConfiguration) && (
             <>
           {!tokendanceEnabled && (
-            <div className="mb-4 rounded-lg border border-sky-500/30 bg-sky-500/8 p-3 text-sm text-sky-800 dark:text-sky-200" role="note">
+            <div className="mb-4 rounded-lg border border-[var(--accent)]/30 bg-[var(--accent)]/8 p-3 text-sm text-[var(--text-primary)]" role="note">
               {tokenDanceUnavailableMessage(lang)}
             </div>
           )}
           {tokendanceEnabled && deepSeekOfficialEnabled && (
-            <div className="mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300" role="note">
+            <div className="mb-4 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-3 text-sm text-[var(--status-warning-fg)]" role="note">
               {lang === 'zh' ? '备案完成后将恢复 TokenDance 配置，并逐步切换为 TokenDance AI 渠道。现有设置会保留，切换时会提示你完成迁移。' : 'TokenDance configuration will return after filing and become the supported AI channel. Existing settings are preserved and migration guidance will appear during the switch.'}
             </div>
           )}
           {!deepSeekOfficialEnabled && (
-            <div className="mb-4 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-700 dark:text-red-300" role="alert">
+            <div className="mb-4 rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-sm text-[var(--status-danger-fg)]" role="alert">
               {deepSeekSunsetMessage(lang)}
             </div>
           )}
@@ -1467,23 +1562,18 @@ export default function Settings({
                 role="radio"
                 aria-checked={activeProvider === provider}
                 onClick={() => updateSetting('aiProvider', provider)}
-                className={`rounded-lg border p-3 text-left transition ${activeProvider === provider ? (provider === 'tokendance' ? 'tokendance-panel' : 'border-[var(--accent)] bg-[var(--accent)]/10') : 'border-[var(--border)] hover:bg-[var(--bg-secondary)]'}`}
+                className={`rounded-lg border p-3 text-left transition ${activeProvider === provider ? 'border-[var(--accent)] bg-[var(--accent)]/10' : 'border-[var(--border)] hover:bg-[var(--bg-secondary)]'}`}
               >
                 {provider === 'tokendance' && <TokenDanceLogo className="mb-2 h-7 w-auto max-w-[150px] object-contain object-left" />}
                 <span className="flex flex-wrap items-center gap-2 font-medium">
                   {provider === 'tokendance' ? 'TokenDance / TokenPay' : (lang === 'zh' ? 'DeepSeek 官方 API' : 'DeepSeek Official API')}
-                  {provider === 'tokendance' && (
-                    <span className="brand-offer-badge !px-2 !py-0.5 !text-[11px]">
-                      {lang === 'zh' ? '峰时最高约省 20%' : 'Up to ~20% off at peak'}
-                    </span>
-                  )}
                 </span>
-                <span className="mt-1 block text-xs text-[var(--text-secondary)]">{provider === 'tokendance' ? (lang === 'zh' ? 'AI Key 快速授权、余额与充值；峰时火山方舟端口提供限时优惠，并支持智能路由。' : 'Fast AI key authorization, balance, and top-up, with limited-time savings on the Volcengine Ark route at peak hours and smart routing.') : (lang === 'zh' ? '使用 DeepSeek 官方控制台与账单管理。' : 'Use the official DeepSeek console and billing.')}</span>
+                <span className="mt-1 block text-xs text-[var(--text-secondary)]">{provider === 'tokendance' ? (lang === 'zh' ? 'AI Key 快速授权、余额查询、充值与智能路由。' : 'Fast AI key authorization, balance checks, top-ups, and smart routing.') : (lang === 'zh' ? '使用 DeepSeek 官方控制台与账单管理。' : 'Use the official DeepSeek console and billing.')}</span>
               </button>
             ))}
           </div>
           ) : (
-            <div className="mb-4 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-700 dark:text-red-300" role="alert">
+            <div className="mb-4 rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-sm text-[var(--status-danger-fg)]" role="alert">
               {lang === 'zh' ? '当前部署暂未开放 AI 配置渠道，请稍后再试。' : 'No AI configuration channel is enabled for this deployment.'}
             </div>
           )}
@@ -1548,61 +1638,87 @@ export default function Settings({
           <div className="relative mb-2">
             <input
               ref={apiKeyInputRef}
-              type={showKey ? 'text' : 'password'}
+              type={showKey && settings.apiKey.trim() !== SERVER_MANAGED_API_KEY ? 'text' : 'password'}
               value={settings.apiKey}
-              onChange={(e) => updateSetting('apiKey', e.target.value)}
+              onChange={(e) => {
+                if (e.target.value.trim() === SERVER_MANAGED_API_KEY) setShowKey(false)
+                updateSetting('apiKey', e.target.value)
+              }}
               disabled={updatingAiPrivacy || tokendanceOAuthLoading || saving}
               placeholder={activeProvider === 'tokendance' ? 'TokenDance API Key' : t(lang, 'settings.apiKeyPlaceholder')}
               aria-describedby={apiKeyConsentError ? 'api-key-consent-error' : undefined}
               className="input-field pr-24"
             />
-            <button
-              type="button"
-              onClick={() => setShowKey(!showKey)}
-              className="absolute right-9 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]"
-              aria-label={showKey ? (lang === 'zh' ? '隐藏 API Key' : 'Hide API key') : (lang === 'zh' ? '显示 API Key' : 'Show API key')}
-            >
-              {showKey ? <EyeOff size={18} /> : <Eye size={18} />}
-            </button>
+            {settings.apiKey.trim() !== SERVER_MANAGED_API_KEY && (
+              <button
+                type="button"
+                onClick={() => setShowKey(!showKey)}
+                className="absolute right-2 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)]"
+                aria-label={showKey ? (lang === 'zh' ? '隐藏 API Key' : 'Hide API key') : (lang === 'zh' ? '显示 API Key' : 'Show API key')}
+              >
+                {showKey ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            )}
           </div>
-          <p className="mb-2 text-xs text-[var(--text-secondary)]">{t(lang, 'settings.apiKeyHelp')}</p>
-          <label className="mt-3 flex items-start gap-3 text-sm text-[var(--text-secondary)] cursor-pointer">
-            <input
+          <p className="mb-2 text-xs text-[var(--text-secondary)]">
+            {settings.apiKey.trim() === SERVER_MANAGED_API_KEY
+              ? (lang === 'zh' ? '当前 API Key 已由服务端加密托管，不支持明文查看；如需更换请直接粘贴新 Key。' : 'Your API key is encrypted on the server and cannot be displayed in plaintext; paste a new key to replace it.')
+              : t(lang, 'settings.apiKeyHelp')}
+          </p>
+          <div className="mt-3 flex items-start gap-3 text-sm text-[var(--text-secondary)]">
+            <button
               ref={aiConsentRef}
-              type="checkbox"
-              checked={settings.aiDataConsent ?? false}
-              onChange={(event) => handleConsentChange(event.target.checked)}
+              type="button"
+              role="switch"
+              aria-checked={settings.aiDataConsent ?? false}
+              aria-labelledby="ai-data-consent-label"
+              onClick={() => handleConsentChange(!(settings.aiDataConsent ?? false))}
               disabled={updatingAiPrivacy || saving}
-              className="mt-1 h-4 w-4"
-            />
-            <span>
+              className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                settings.aiDataConsent
+                  ? 'border-[var(--accent)] bg-[var(--accent)]'
+                  : 'border-[var(--border)] bg-[var(--bg-secondary)]'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                  settings.aiDataConsent ? 'translate-x-5' : 'translate-x-1'
+                }`}
+              />
+            </button>
+            <span
+              id="ai-data-consent-label"
+              onClick={() => { if (!updatingAiPrivacy && !saving) handleConsentChange(!(settings.aiDataConsent ?? false)) }}
+              className="cursor-pointer"
+            >
               {lang === 'zh'
                 ? '我理解使用 AI 功能会将完成当前任务所需的相关学习内容发送至所选大模型服务，并同意进行该传输。'
                 : 'I understand that AI features send the learning content needed for the current task to the selected large-language model service, and I consent to that transfer.'}
             </span>
-          </label>
+          </div>
           {apiKeyConsentError && !showConsentPolicy && (
-            <p id="api-key-consent-error" role="alert" className="mt-3 text-sm text-red-400">
+            <p id="api-key-consent-error" role="alert" className="mt-3 text-sm text-[var(--status-danger-fg)]">
               {apiKeyConsentError}
             </p>
           )}
           {apiActionStatus && (
-            <p role="status" className="mt-3 flex items-center gap-1.5 text-sm text-emerald-600 dark:text-emerald-400">
+            <p role="status" className="mt-3 flex items-center gap-1.5 text-sm text-[var(--status-success-fg)]">
               <Check size={16} aria-hidden="true" />
               {apiActionStatus}
             </p>
           )}
           {saved && (
-            <p role="status" className="mt-3 flex items-center gap-1.5 text-sm text-emerald-600 dark:text-emerald-400">
+            <p role="status" className="mt-3 flex items-center gap-1.5 text-sm text-[var(--status-success-fg)]">
               <Check size={16} aria-hidden="true" />
               {lang === 'zh' ? 'API Key 验证并保存成功。' : 'API key verified and saved.'}
             </p>
           )}
-          {!aiConfigurationComplete && (
+          {(!aiConfigurationComplete || settings.apiKey.trim() !== persistedSettings.apiKey.trim()) && (
             <button
               type="button"
               onClick={handleSave}
-              disabled={saving || updatingAiPrivacy || tokendanceOAuthLoading || !settings.apiKey.trim()}
+              disabled={saving || updatingAiPrivacy || tokendanceOAuthLoading}
               className="btn-primary mt-4 w-full py-3"
             >
               {saving ? <RefreshCw size={17} className="animate-spin" aria-hidden="true" /> : <Check size={17} aria-hidden="true" />}
@@ -1626,7 +1742,7 @@ export default function Settings({
                 type="button"
                 onClick={handleDeleteApiKey}
                 disabled={confirmingApiKeyDeletion || updatingAiPrivacy || saving}
-                className="inline-flex items-center gap-1.5 text-sm text-red-500 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-400"
+                className="inline-flex items-center gap-1.5 text-sm text-[var(--status-danger-fg)] hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Trash2 size={15} aria-hidden="true" />
                 {lang === 'zh' ? '删除 API Key' : 'Delete API key'}
@@ -1655,7 +1771,7 @@ export default function Settings({
                   aria-live={tokendancePayment.status === 'failed' || tokendancePayment.status === 'closed' || tokendancePayment.status === 'refunded' ? 'assertive' : 'polite'}
                 >
                   {tokendancePayment.status === 'paid' ? (
-                    <div className="flex items-start gap-3 rounded-lg border border-emerald-500/60 bg-emerald-500/10 p-3 text-emerald-800 dark:text-emerald-200">
+                    <div className="flex items-start gap-3 rounded-lg border border-[var(--status-success-border)] bg-[var(--status-success-bg)] p-3 text-[var(--status-success-fg)]">
                       <CircleCheck size={22} className="mt-0.5 shrink-0" aria-hidden="true" />
                       <div className="min-w-0">
                         <p className="text-base font-bold">
@@ -1669,7 +1785,7 @@ export default function Settings({
                       </div>
                     </div>
                   ) : (tokendancePayment.status === 'failed' || tokendancePayment.status === 'closed' || tokendancePayment.status === 'refunded') ? (
-                    <div className="rounded-lg border border-rose-500/60 bg-rose-500/10 p-3 text-rose-800 dark:text-rose-200">
+                    <div className="rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-[var(--status-danger-fg)]">
                       <div className="flex items-start gap-3">
                         <CircleX size={22} className="mt-0.5 shrink-0" aria-hidden="true" />
                         <div className="min-w-0">
@@ -1685,7 +1801,7 @@ export default function Settings({
                             <a
                               href="mailto:18682408521@163.com"
                               aria-label={lang === 'zh' ? '联系客服：18682408521@163.com' : 'Contact support: 18682408521@163.com'}
-                              className="inline-flex min-h-11 min-w-0 flex-wrap items-center gap-1.5 rounded-md border border-rose-500/40 bg-white/50 px-2 underline decoration-current/40 underline-offset-2 hover:bg-white/80 hover:decoration-current dark:bg-black/20 dark:hover:bg-black/30"
+                              className="inline-flex min-h-11 min-w-0 flex-wrap items-center gap-1.5 rounded-md border border-[var(--status-danger-border)] bg-[var(--mac-surface)] px-2 underline decoration-current/40 underline-offset-2 hover:opacity-90"
                             >
                               <Mail size={15} aria-hidden="true" />
                               <span>{lang === 'zh' ? '联系客服：' : 'Contact support: '}</span>
@@ -1761,15 +1877,9 @@ export default function Settings({
           </div>
         </section>
 
-        {/* Save non-AI settings; AI setup has its own adjacent action above. */}
-        <button
-          onClick={handleSave}
-          disabled={saving || updatingAiPrivacy || tokendanceOAuthLoading}
-          className="btn-primary flex min-h-11 w-full items-center justify-center gap-2 justify-self-end px-5 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
-        >
-          {saved && <Check size={18} aria-hidden="true" />}
-          {saving ? (lang === 'zh' ? '保存中...' : 'Saving...') : saved ? t(lang, 'settings.saved') : (aiConfigurationComplete ? (lang === 'zh' ? '保存其他设置' : 'Save other settings') : t(lang, 'settings.save'))}
-        </button>
+        <p className="text-right text-xs text-[var(--text-secondary)]">
+          {lang === 'zh' ? '外观、语言与阅读字号均已自动保存。' : 'Appearance, language, and reading font size are saved automatically.'}
+        </p>
 
       </div>
 
@@ -1828,7 +1938,7 @@ export default function Settings({
               </div>
 
               {quoteStatus && (
-                <div role="status" className="mb-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-700 dark:text-emerald-300">
+                <div role="status" className="mb-3 rounded-lg border border-[var(--status-success-border)] bg-[var(--status-success-bg)] p-3 text-sm text-[var(--status-success-fg)]">
                   {quoteStatus}
                 </div>
               )}
@@ -1887,7 +1997,7 @@ export default function Settings({
                             </button>
                             <button
                               onClick={() => removeQuote(idx)}
-                              className="text-red-400 hover:bg-red-400/10 p-1.5 rounded"
+                              className="text-[var(--status-danger-fg)] hover:bg-[var(--status-danger-bg)] p-1.5 rounded"
                               aria-label={lang === 'zh' ? '删除金句' : 'Delete quote'}
                               data-tip={lang === 'zh' ? '删除' : 'Delete'}
                             >
@@ -1928,11 +2038,11 @@ export default function Settings({
             </div>
 
             <div className="product-dialog-body">
-            <div className="mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
+            <div className="mb-4 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-3">
               <div className="flex items-start gap-2.5">
-                <AlertTriangle size={19} className="mt-0.5 shrink-0 text-amber-500" aria-hidden="true" />
+                <AlertTriangle size={19} className="mt-0.5 shrink-0 text-[var(--status-warning-fg)]" aria-hidden="true" />
                 <div className="text-sm leading-5">
-                  <p className="font-semibold text-amber-700 dark:text-amber-300">
+                  <p className="font-semibold text-[var(--status-warning-fg)]">
                     {localOnlyMode ? (lang === 'zh' ? '当前浏览器中的学习记录' : 'Learning records in this browser') : (lang === 'zh' ? '学习记录与本机历史导入' : 'Learning records and local history')}
                   </p>
                   <p className="mt-1 text-xs text-[var(--text-secondary)]">
@@ -1946,7 +2056,7 @@ export default function Settings({
                       : (lang === 'zh' ? '日常修改会自动保存；需要保留副本或迁移记录时，可使用导出。较大的备份会自动分卷，导入时需一次选择全部分卷。' : 'Daily changes are saved automatically. Export a copy when you need a backup or want to move records. Large backups are split automatically; select every part together when importing.')}
                   </p>
                   <p className="mt-2 text-xs text-[var(--text-secondary)]">
-                    <strong className="text-amber-700 dark:text-amber-300">
+                    <strong className="text-[var(--status-warning-fg)]">
                       {lang === 'zh' ? '备份文件未加密：' : 'Backups are not encrypted: '}
                     </strong>
                     {lang === 'zh'
@@ -1980,7 +2090,7 @@ export default function Settings({
                 <button
                   onClick={handleMigration}
                   disabled={migrating}
-                  className="px-3 py-1 text-xs bg-[var(--accent)] text-white rounded-lg hover:opacity-80 disabled:opacity-50"
+                  className="px-3 py-1 text-xs bg-[var(--accent)] text-[var(--mac-on-accent)] rounded-lg hover:opacity-80 disabled:opacity-50"
                 >
                   {migrating
                     ? (lang === 'zh' ? '迁移中...' : 'Migrating...')
@@ -1990,7 +2100,7 @@ export default function Settings({
             </div>
 
             {dataStatsError ? (
-              <div role="alert" className="mb-3 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-500">
+              <div role="alert" className="mb-3 rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-sm text-[var(--status-danger-fg)]">
                 {lang === 'zh' ? '无法读取本地数据统计，请刷新页面后重试。' : 'Local data statistics could not be read. Refresh and try again.'}
               </div>
             ) : <div className="grid grid-cols-2 gap-3 text-sm mb-3">
@@ -2058,7 +2168,7 @@ export default function Settings({
               <button
                 onClick={handleClearData}
                 disabled={migrating || importing || clearingData}
-                className="flex items-center justify-center px-4 py-2 text-red-400 border border-red-400/30 rounded-xl hover:bg-red-400/10 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="flex items-center justify-center px-4 py-2 text-[var(--status-danger-fg)] border border-[var(--status-danger-border)] rounded-xl hover:bg-[var(--status-danger-bg)] disabled:opacity-50 disabled:cursor-not-allowed"
                 aria-label={lang === 'zh' ? '清除所有数据' : 'Clear all data'}
               >
                 <Trash2 size={18} aria-hidden="true" />
@@ -2070,9 +2180,9 @@ export default function Settings({
                 role={dataOperationStatus.type === 'error' ? 'alert' : 'status'}
                 className={`mt-3 rounded-lg border p-3 text-sm ${
                   dataOperationStatus.type === 'success'
-                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    ? 'border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-fg)]'
                     : dataOperationStatus.type === 'error'
-                      ? 'border-red-500/40 bg-red-500/10 text-red-600 dark:text-red-300'
+                      ? 'border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]'
                       : 'border-[var(--accent)]/35 bg-[var(--accent)]/8 text-[var(--accent)]'
                 }`}
               >
@@ -2151,7 +2261,7 @@ export default function Settings({
 
             {/* 错误提示 */}
             {importError && (
-              <div className="mb-4 p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-red-500 text-sm">
+              <div className="mb-4 p-3 bg-[var(--status-danger-bg)] border border-[var(--status-danger-border)] rounded-lg text-[var(--status-danger-fg)] text-sm">
                 {importError}
               </div>
             )}
@@ -2230,55 +2340,77 @@ export default function Settings({
       )}
 
       {showConsentPolicy && (
-        <PreferenceDialog labelledBy="consent-policy-title" initialFocus={consentPolicyScrollRef} priority className="!max-w-3xl h-[85vh] flex flex-col overflow-hidden !p-0" onClose={closeConsentPolicy}>
-            <div className="mac-glass flex shrink-0 items-center justify-between gap-2 px-4 py-4 sm:px-6">
+        <PreferenceDialog labelledBy="consent-policy-title" initialFocus={consentAcceptRef} priority className="!max-w-xl max-h-[85vh] flex flex-col overflow-hidden !p-0" onClose={closeConsentPolicy}>
+            <div className="mac-glass flex shrink-0 items-center justify-between gap-2 px-5 py-4">
               <div>
-                <h2 id="consent-policy-title" className="flex items-center gap-2 text-xl font-bold">
-                  <FileText size={20} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                <h2 id="consent-policy-title" className="flex items-center gap-2 text-lg font-bold">
+                  <FileText size={19} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
                   {consentPolicy.title}
                 </h2>
-                <p className="mt-1 text-sm text-[var(--text-secondary)]">{consentPolicy.lastUpdated}</p>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{consentPolicy.lastUpdated}</p>
               </div>
-              <button type="button" onClick={closeConsentPolicy} disabled={updatingAiPrivacy} className="icon-button h-11 w-11 shrink-0" aria-label={lang === 'zh' ? '关闭隐私政策' : 'Close privacy policy'}>
+              <button type="button" onClick={closeConsentPolicy} disabled={updatingAiPrivacy} className="icon-button h-10 w-10 shrink-0" aria-label={lang === 'zh' ? '关闭隐私政策' : 'Close privacy policy'}>
                 <X size={18} aria-hidden="true" />
               </button>
             </div>
 
-            <div
-              ref={consentPolicyScrollRef}
-              tabIndex={0}
-              onScroll={handleConsentPolicyScroll}
-              className="min-h-0 flex-1 overflow-y-auto px-6 py-5"
-            >
-              <div className="space-y-5">
-                {consentPolicy.sections.map((section) => (
-                  <section key={section.title} className="border-b border-[var(--border)] pb-5 last:border-b-0">
-                    <h3 className="mb-3 text-base font-semibold text-[var(--text-primary)]">{section.title}</h3>
-                    <MarkdownRenderer content={section.content} />
-                  </section>
-                ))}
-              </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 text-sm leading-6 text-[var(--text-secondary)]">
+              <p className="mb-3 font-medium text-[var(--text-primary)]">
+                {lang === 'zh' ? '启用 AI 功能前，请确认以下数据传输要点：' : 'Before enabling AI features, please confirm these data transfer details:'}
+              </p>
+              <ul className="list-disc space-y-2 pl-5">
+                <li>
+                  {lang === 'zh'
+                    ? '仅在您主动触发分析、评估、推荐或费曼小助手时，才会发送当前任务所需的书籍信息、选段或提问内容至所选大模型服务。'
+                    : 'Only when you trigger analysis, evaluation, recommendations, or Feynman Assistant will the required book context, excerpts, or prompt be sent to the selected LLM service.'}
+                </li>
+                <li>
+                  {lang === 'zh'
+                    ? '您的 API Key 加密存储在账号服务端，不会写入浏览器明文或导出备份；AI 调用费用由您所选渠道的账户承担。'
+                    : 'Your API key is stored encrypted on the server and excluded from browser plaintext and backups; AI usage is billed to your chosen provider account.'}
+                </li>
+                <li>
+                  {lang === 'zh'
+                    ? '您随时可在此页面关闭此开关撤回授权，或删除 API Key 停用全部 AI 功能。'
+                    : 'You can revoke consent at any time by toggling this switch off or deleting your API key.'}
+                </li>
+              </ul>
+              <p className="mt-4 text-xs">
+                <a href="/privacy" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline">
+                  {lang === 'zh' ? '阅读完整隐私政策全文' : 'Read full Privacy Policy'}
+                  <ArrowUpRight size={14} aria-hidden="true" />
+                </a>
+              </p>
             </div>
 
-            <div className="shrink-0 border-t border-[var(--border)] px-6 py-4">
+            <div className="shrink-0 border-t border-[var(--border)] px-5 py-4">
               {apiKeyConsentError && (
-                <p role="alert" className="mb-3 text-sm text-red-500">
+                <p role="alert" className="mb-3 text-sm text-[var(--status-danger-fg)]">
                   {apiKeyConsentError}
                 </p>
               )}
-              <button
-                type="button"
-                onClick={() => void acceptConsentPolicy()}
-                disabled={!hasReadConsentPolicy || updatingAiPrivacy}
-                className="btn-primary w-full flex items-center justify-center gap-2"
-              >
-                <Check size={18} aria-hidden="true" />
-                {updatingAiPrivacy
-                  ? (lang === 'zh' ? '正在保存...' : 'Saving...')
-                  : hasReadConsentPolicy
-                  ? (lang === 'zh' ? '已阅读并同意' : 'I have read and agree')
-                  : (lang === 'zh' ? '请阅读至政策末尾' : 'Read to the end to continue')}
-              </button>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={closeConsentPolicy}
+                  disabled={updatingAiPrivacy}
+                  className="btn-secondary min-h-11 px-4"
+                >
+                  {lang === 'zh' ? '取消' : 'Cancel'}
+                </button>
+                <button
+                  ref={consentAcceptRef}
+                  type="button"
+                  onClick={() => void acceptConsentPolicy()}
+                  disabled={updatingAiPrivacy}
+                  className="btn-primary flex min-h-11 items-center justify-center gap-2 px-5"
+                >
+                  <Check size={17} aria-hidden="true" />
+                  {updatingAiPrivacy
+                    ? (lang === 'zh' ? '正在保存...' : 'Saving...')
+                    : (lang === 'zh' ? '已阅读并同意' : 'I have read and agree')}
+                </button>
+              </div>
             </div>
         </PreferenceDialog>
       )}

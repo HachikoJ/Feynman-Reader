@@ -9,6 +9,7 @@ import {
   Check,
   UserRound,
   Sparkles,
+  X,
   type LucideIcon
 } from 'lucide-react'
 import { Language } from '@/lib/i18n'
@@ -293,14 +294,32 @@ export default function Onboarding({ lang, aiConfigured, onComplete, onConfigure
   const StepIcon = step.icon
 
   return (
-    <div className={styles.sheetScrim}>
-      <div role="dialog" aria-modal="true" aria-labelledby="onboarding-title" onKeyDown={handleSheetKeyDown} className={`mac-dialog ${styles.sheetCard} flex flex-col ${currentStep === steps.length - 1 && tokenDanceEnabled ? 'tokendance-surface' : ''}`}>
+    <div className={styles.sheetScrim} onClick={handleSkip}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="onboarding-title"
+        onKeyDown={handleSheetKeyDown}
+        onClick={event => event.stopPropagation()}
+        className={`mac-dialog ${styles.sheetCard} flex flex-col`}
+      >
         <header className={`mac-glass ${styles.sheetHeader} px-5 py-4 sm:px-7`}>
           <div className="mb-2 flex items-center justify-between gap-3 text-xs">
             <strong>{lang === 'zh' ? '使用引导' : 'Guide'}</strong>
-            <span className="tabular-nums text-[var(--text-secondary)]">
-              {lang === 'zh' ? `${currentStep + 1} / ${steps.length}` : `Step ${currentStep + 1} of ${steps.length}`}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="tabular-nums text-[var(--text-secondary)]">
+                {lang === 'zh' ? `${currentStep + 1} / ${steps.length}` : `Step ${currentStep + 1} of ${steps.length}`}
+              </span>
+              <button
+                type="button"
+                onClick={handleSkip}
+                className="icon-button h-8 w-8"
+                aria-label={lang === 'zh' ? '关闭引导' : 'Close guide'}
+                data-tip={lang === 'zh' ? '关闭' : 'Close'}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
           </div>
           <div className={styles.sheetProgress} aria-hidden="true">
             <span className={styles.sheetProgressFill} style={{ '--onboarding-progress': (currentStep + 1) / steps.length } as CSSProperties} />
@@ -309,16 +328,23 @@ export default function Onboarding({ lang, aiConfigured, onComplete, onConfigure
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7 sm:py-6" ref={bodyRef}>
           <div className={styles.sheetStep} key={currentStep}>
-            <div className={`${styles.sheetIcon} ${currentStep === steps.length - 1 && tokenDanceEnabled ? 'tokendance-icon' : iconBackgroundClasses[step.iconTone]}`}>
+            <div className={`${styles.sheetIcon} ${iconBackgroundClasses[step.iconTone]}`}>
               {StepIcon === UserRound && watchaOAuthEnabled ? <WatchaLogo size={42} variant="rounded" /> : <StepIcon size={27} strokeWidth={1.8} aria-hidden="true" />}
             </div>
-            <h2 id="onboarding-title" className="mb-2 text-2xl font-bold" tabIndex={-1} ref={titleRef}>{step.title}</h2>
+            <h2
+              id="onboarding-title"
+              className="mb-2 rounded text-2xl font-bold outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+              tabIndex={-1}
+              ref={titleRef}
+            >
+              {step.title}
+            </h2>
             <p className="mb-4 text-sm leading-6 text-[var(--text-secondary)]">{step.description}</p>
             <ul className="space-y-2 border-t border-[var(--border)] pt-4">
               {step.tips.map(tip => (
                 <li key={tip.text} className="flex items-start gap-2.5">
-                  <Check size={16} strokeWidth={2.5} className={`mt-1 shrink-0 ${currentStep === steps.length - 1 && tokenDanceEnabled ? 'text-[var(--text-primary)]' : 'text-[var(--accent)]'}`} aria-hidden="true" />
-                  <HighlightedTip tip={tip} tokenDanceStep={currentStep === steps.length - 1 && tokenDanceEnabled} />
+                  <Check size={16} strokeWidth={2.5} className="mt-1 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                  <HighlightedTip tip={tip} />
                 </li>
               ))}
             </ul>
@@ -339,7 +365,9 @@ export default function Onboarding({ lang, aiConfigured, onComplete, onConfigure
             {currentStep < steps.length - 1
               ? (lang === 'zh' ? '下一步' : 'Next')
               : !accountAiConfigured && tokenDanceEnabled
-                ? (lang === 'zh' ? '配置 TokenDance' : 'Configure TokenDance')
+                ? (hasSignedInAccount
+                  ? (lang === 'zh' ? '配置 TokenDance' : 'Configure TokenDance')
+                  : (lang === 'zh' ? '登录后配置 AI' : 'Sign in to set up AI'))
                 : (lang === 'zh' ? '开始使用' : 'Get Started')}
             <ArrowRight size={16} aria-hidden="true" />
           </button>

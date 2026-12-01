@@ -14,7 +14,6 @@ import {
   getBookOrganizationSnapshot,
   getBookLists,
   getBooks,
-  getBook,
   getSettings,
   reloadBookFromPersistence,
   reloadBookOrganizationFromPersistence,
@@ -46,7 +45,7 @@ import { showAppAlert } from '@/lib/appDialog'
 import { tokendanceRecoveryMessage } from '@/lib/tokendance'
 import { openAssistantWithPrompt } from '@/lib/assistantEvents'
 import { useAccountAccess } from './AuthGuard'
-import { keepTaskDialogFocus } from './useTaskDialogFocus'
+import { keepTaskDialogFocus, useTaskDialogFocus } from './useTaskDialogFocus'
 
 interface Props {
   lang: Language
@@ -56,10 +55,52 @@ interface Props {
   toolbarSlot?: HTMLElement | null
   dockSlot?: HTMLElement | null
   onSidebarSelection?: () => void
+  focusSearchRequest?: number
 }
 
 type TabFilter = 'all' | BookStatus
 type ViewMode = 'grid' | 'list'
+type SortOption = 'updated' | 'title' | 'score' | 'progress'
+
+function ShelfDialog({
+  onClose,
+  disabled = false,
+  className,
+  labelledBy,
+  children
+}: {
+  onClose: () => void
+  disabled?: boolean
+  className: string
+  labelledBy?: string
+  children: React.ReactNode
+}) {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useTaskDialogFocus(dialogRef)
+  return (
+    <div className="modal-overlay" onClick={() => { if (!disabled) onClose() }}>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={labelledBy}
+        tabIndex={-1}
+        className={className}
+        onClick={event => event.stopPropagation()}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing && !disabled) {
+            event.stopPropagation()
+            onClose()
+            return
+          }
+          keepTaskDialogFocus(event)
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  )
+}
 
 const categoryLabelsEn: Record<string, string> = {
   '社科': 'Social Science',
@@ -101,7 +142,7 @@ export function scoreReviewPriority(book: Pick<Book, 'status' | 'currentPhase' |
   return weakAnswers * 100 + unfinished * 18 + statusWeight + Math.min(45, Math.floor(daysSinceActivity * 3)) + Math.max(0, 80 - book.bestScore)
 }
 
-export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarSlot, toolbarSlot, dockSlot, onSidebarSelection }: Props) {
+export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarSlot, toolbarSlot, dockSlot, onSidebarSelection, focusSearchRequest = 0 }: Props) {
   const { isAuthenticated, requestLogin } = useAccountAccess()
   const [books, setBooks] = useState<Book[]>([])
   const [quickPractice, setQuickPractice] = useState<{ book: Book; selection?: QuickPracticeSelection } | null>(null)
@@ -110,6 +151,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
   // 分类列表
   const categories = ['社科', '心理', '文学', '科技', '经管', '历史', '哲学', '艺术', '生活', '教育', '其他']
   const [viewMode, setViewMode] = useState<ViewMode>('grid')
+  const [sortBy, setSortBy] = useState<SortOption>('updated')
   const [showAddModal, setShowAddModal] = useState(false)
   const [editingBook, setEditingBook] = useState<Book | null>(null)
   const addBookButton = useRef<HTMLButtonElement>(null)
@@ -128,6 +170,9 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
   const [tagGenerationError, setTagGenerationError] = useState<string | null>(null)
   const [showTagFilter, setShowTagFilter] = useState(false)
   const [showDocumentUpload, setShowDocumentUpload] = useState(false)
+  const [droppedUploadFile, setDroppedUploadFile] = useState<File | null>(null)
+  const [isShelfDragging, setIsShelfDragging] = useState(false)
+  const dragDepthRef = useRef(0)
   const [showHighlightImport, setShowHighlightImport] = useState(false)
   const [deleteConfirmBook, setDeleteConfirmBook] = useState<Book | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -229,7 +274,24 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
   const lists = sidebarSlot ? getBookLists() : []
   const selectedList = lists.find(list => list.id === selectedListId)
   const selectedBookIds = selectedList ? new Set(selectedList.bookIds) : null
-  const sortedBooks = useMemo(() => [...books].sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt)), [books])
+  const sortedBooks = useMemo(() => {
+    const next = [...books]
+    switch (sortBy) {
+      case 'title':
+        return next.sort((a, b) => a.name.localeCompare(b.name, lang === 'zh' ? 'zh-CN' : 'en'))
+      case 'score':
+        return next.sort((a, b) => (b.bestScore || 0) - (a.bestScore || 0) || (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))
+      case 'progress':
+        return next.sort((a, b) => {
+          const progressA = getBookReadingPercentage(a) ?? getBookshelfProgressPercentage(a)
+          const progressB = getBookReadingPercentage(b) ?? getBookshelfProgressPercentage(b)
+          return progressB - progressA || (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt)
+        })
+      case 'updated':
+      default:
+        return next.sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))
+    }
+  }, [books, lang, sortBy])
   const searchTerms = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const filteredBooks = sortedBooks.filter(book => {
     if (activeTab !== 'all' && book.status !== activeTab) return false
@@ -247,12 +309,15 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
     return searchTerms.every(term => searchableText.includes(term))
   })
 
-  // P0 新增：搜索处理函数
+  // 搜索历史仅在提交或选择结果时记录，避免逐字输入污染历史
+  const recordSearchHistory = (value: string) => {
+    const trimmed = value.trim()
+    if (!trimmed) return
+    setSearchHistory(prev => [trimmed, ...prev.filter(item => item !== trimmed)].slice(0, 10))
+  }
+
   const handleSearchChange = (value: string) => {
     setSearchQuery(value)
-    if (value.trim() && !searchHistory.includes(value.trim())) {
-      setSearchHistory([value.trim(), ...searchHistory.slice(0, 9)]) // 保留最近10条
-    }
   }
 
   const clearSearch = () => {
@@ -262,16 +327,13 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
   }
 
   useEffect(() => {
-    const focusSearch = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return
-      if (!searchRef.current || document.querySelector('[aria-modal="true"], .modal-overlay')) return
-      event.preventDefault()
-      searchRef.current.focus()
-      searchRef.current.select()
-    }
-    window.addEventListener('keydown', focusSearch)
-    return () => window.removeEventListener('keydown', focusSearch)
-  }, [])
+    if (!focusSearchRequest) return
+    const timer = window.setTimeout(() => {
+      searchRef.current?.focus()
+      searchRef.current?.select()
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [focusSearchRequest])
 
   // 获取所有标签和分类
   const allTags = useMemo(() => getAllTags(), [books])
@@ -872,8 +934,13 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
     window.scrollTo({ top: 0, behavior: 'auto' })
   }
 
-  const resumeBook = books.filter(book => book.status === 'reading' && (book.documentContent || book._summaryOnly) && getBookReadingPercentage(book) !== null)
-    .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))[0] || books.find(book => book.isSample)
+  const activeReadingBooks = books
+    .filter(book => !book.isSample && book.status === 'reading')
+    .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))
+  const resumeBook =
+    activeReadingBooks.find(book => (book.documentContent || book._summaryOnly) && getBookReadingPercentage(book) !== null) ||
+    activeReadingBooks[0] ||
+    books.find(book => book.isSample)
   const resumeProgress = resumeBook ? getBookReadingPercentage(resumeBook) : null
   const resumeCover = resumeBook ? getSafeImageSrc(resumeBook.cover) : null
   const showShelfOverview = activeTab === 'all' && !selectedList && !selectedCategory && !selectedTag && !searchQuery.trim() && !batchMode
@@ -894,9 +961,14 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
       event.preventDefault()
       if (index === 0) searchRef.current?.focus()
       else options[index - 1]?.focus()
-    } else if (event.key === 'Enter' && event.target === searchRef.current && matchesQuery && options[0]) {
-      event.preventDefault()
-      options[0].click()
+    } else if (event.key === 'Enter' && event.target === searchRef.current) {
+      if (searchValue.trim()) recordSearchHistory(searchValue)
+      if (matchesQuery && options[0]) {
+        event.preventDefault()
+        options[0].click()
+      } else {
+        setSearchOpen(false)
+      }
     }
   }
 
@@ -918,7 +990,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
         onCompositionEnd={event => handleSearchChange(event.currentTarget.value)}
         onFocus={() => setSearchOpen(true)}
         placeholder={lang === 'zh' ? '搜索书籍' : 'Search books'}
-        className="input-field mac-search-input"
+        className="input-field mac-search-input !text-[16px] sm:!text-sm"
         aria-label={lang === 'zh' ? '搜索书籍' : 'Search books'}
         aria-keyshortcuts="Meta+K Control+K"
       />
@@ -926,7 +998,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
       {searchOpen && (matchesQuery || visibleHistory.length > 0) && (
         <div className="mac-search-popup mac-glass" aria-label={lang === 'zh' ? '书籍搜索建议' : 'Book search suggestions'}>
           {matchesQuery ? filteredBooks.length > 0 ? filteredBooks.slice(0, 7).map(book => (
-            <button key={book.id} type="button" data-search-option onClick={() => { setSearchOpen(false); handleSelectBook(book) }}>
+            <button key={book.id} type="button" data-search-option onClick={() => { recordSearchHistory(searchValue); setSearchOpen(false); handleSelectBook(book) }}>
               <AppIcon name="bookOpen" size={17} /><span className="min-w-0 flex-1 truncate">{book.name}</span>{book.author && <small className="truncate">{book.author}</small>}
             </button>
           )) : <p className="px-3 py-3 text-sm text-[var(--text-secondary)]" role="status">{lang === 'zh' ? '没有匹配的书籍' : 'No matching books'}</p> : visibleHistory.map(term => (
@@ -939,16 +1011,32 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
     </div>
   ) : null
 
+  const importBookControl = (
+    <button
+      type="button"
+      data-testid="import-ebook-button"
+      onClick={() => {
+        setDroppedUploadFile(null)
+        setShowDocumentUpload(true)
+      }}
+      className="btn-secondary mac-shelf-add"
+      aria-label={lang === 'zh' ? '导入电子书' : 'Import e-book'}
+      data-tip={lang === 'zh' ? '导入 EPUB / MOBI / PDF / TXT / MD' : 'Import EPUB / MOBI / PDF / TXT / MD'}
+    >
+      <AppIcon name="upload" size={17} /><span>{lang === 'zh' ? '导入电子书' : 'Import e-book'}</span>
+    </button>
+  )
+
   const addBookControl = (
     <button ref={addBookButton} type="button" data-testid="add-book-button" onClick={event => openAddModal(event.currentTarget)} className={dockSlot ? undefined : 'btn-primary mac-shelf-add'} aria-label={t(lang, 'bookshelf.addBook')} data-tip={t(lang, 'bookshelf.addBook')}>
       <AppIcon name="plus" size={17} /><span>{dockSlot ? (lang === 'zh' ? '添加' : 'Add') : t(lang, 'bookshelf.addBook')}</span>
     </button>
   )
 
-  const reviewCandidates = books.filter(book => book.status !== 'unread' && (book.currentPhase < LEARNING_PHASES.length || book.bestScore < 80 || book.qaPracticeRecords?.some(record => record.questions.some(question => question.score !== undefined && question.score < 70))))
+  const reviewCandidates = books.filter(book => !book.isSample && book.status !== 'unread' && (book.currentPhase < LEARNING_PHASES.length || book.bestScore < 80 || book.qaPracticeRecords?.some(record => record.questions.some(question => question.score !== undefined && question.score < 70))))
   const priorityReviewBook = reviewCandidates.sort((a, b) => scoreReviewPriority(b) - scoreReviewPriority(a) || b.updatedAt - a.updatedAt)[0]
-  // Keep the review workbench useful even when every book is complete.
-  const reviewBook = priorityReviewBook || books.filter(book => book.status !== 'unread')
+  // Keep the review workbench useful for real personal books without alarming new users with the sample book.
+  const reviewBook = priorityReviewBook || books.filter(book => !book.isSample && book.status !== 'unread')
     .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))[0]
 
   const reviewTarget = reviewBook?.qaPracticeRecords
@@ -1028,7 +1116,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
             )}
             {book.isSample && (
               <span
-                className="absolute right-1 top-1 flex h-9 w-9 items-center justify-center rounded-full border-2 border-white/90 bg-[var(--accent)] px-0.5 text-[9px] font-bold leading-none text-white shadow-md"
+                className="absolute right-1 top-1 flex h-9 w-9 items-center justify-center rounded-full border-2 border-white/90 bg-[var(--accent)] px-0.5 text-[9px] font-bold leading-none text-[var(--mac-on-accent)] shadow-md"
                 aria-label={lang === 'zh' ? '示例书籍' : 'Sample book'}
               >
                 {lang === 'zh' ? '示例' : 'Sample'}
@@ -1042,19 +1130,19 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
               {book.author && <span className="min-w-0 truncate text-xs text-[var(--text-secondary)]">· {book.author}</span>}
               <span className={`inline-flex flex-shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-semibold ${
                 book.status === 'unread'
-                  ? 'border-gray-500/40 bg-gray-500/10 text-gray-600 dark:text-gray-300'
+                  ? 'border-[var(--border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)]'
                   : book.status === 'reading'
-                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                    : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    ? 'border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] text-[var(--status-warning-fg)]'
+                    : 'border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-fg)]'
               }`}>
-                {getStatusIcon(book.status, 13)}
+                {getStatusIcon(book.status, 13, true)}
                 {t(lang, `bookshelf.status.${book.status}`)}
               </span>
               {book.bestScore > 0 && (
-                <span className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-semibold ${
+                <span className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-semibold ${
                   book.bestScore >= 60
-                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                    : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                    ? 'border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-fg)]'
+                    : 'border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] text-[var(--status-warning-fg)]'
                 }`} data-tip={lang === 'zh' ? '费曼实践最高分' : 'Best Feynman practice score'}>
                   <AppIcon name="target" size={13} />
                   {lang === 'zh' ? `费曼 ${book.bestScore} 分` : `Feynman ${book.bestScore}`}
@@ -1129,10 +1217,10 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
             <button type="button" onClick={() => handleSelectBook(book)} className="icon-button mac-book-list-action text-[var(--accent)]" aria-label={lang === 'zh' ? '阅读' : 'Read'} data-tip={lang === 'zh' ? '阅读' : 'Read'}>
               <AppIcon name="bookOpen" size={15} />
             </button>
-            <button type="button" onClick={event => openEditModal(book, event.currentTarget)} className="icon-button mac-book-list-action text-amber-600" aria-label={lang === 'zh' ? '编辑' : 'Edit'} data-tip={lang === 'zh' ? '编辑' : 'Edit'}>
+            <button type="button" onClick={event => openEditModal(book, event.currentTarget)} className="icon-button mac-book-list-action text-[var(--status-warning-fg)]" aria-label={lang === 'zh' ? '编辑' : 'Edit'} data-tip={lang === 'zh' ? '编辑' : 'Edit'}>
               <AppIcon name="edit" size={15} />
             </button>
-            <button type="button" onClick={() => handleDeleteBook(book)} className="icon-button mac-book-list-action text-red-500" aria-label={lang === 'zh' ? '删除' : 'Delete'} data-tip={lang === 'zh' ? '删除' : 'Delete'}>
+            <button type="button" onClick={() => handleDeleteBook(book)} className="icon-button mac-book-list-action text-[var(--status-danger-fg)]" aria-label={lang === 'zh' ? '删除' : 'Delete'} data-tip={lang === 'zh' ? '删除' : 'Delete'}>
               <AppIcon name="trash" size={15} />
             </button>
           </div>
@@ -1144,10 +1232,52 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
   }
 
   return (
-    <div className="bookshelf-page mx-auto max-w-7xl">
+    <div
+      className="bookshelf-page relative mx-auto max-w-7xl"
+      onDragEnter={event => {
+        if (!event.dataTransfer?.types?.includes('Files')) return
+        event.preventDefault()
+        dragDepthRef.current += 1
+        setIsShelfDragging(true)
+      }}
+      onDragOver={event => {
+        if (!event.dataTransfer?.types?.includes('Files')) return
+        event.preventDefault()
+      }}
+      onDragLeave={event => {
+        if (!event.dataTransfer?.types?.includes('Files')) return
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+        if (dragDepthRef.current === 0) setIsShelfDragging(false)
+      }}
+      onDrop={event => {
+        if (!event.dataTransfer?.files?.length) return
+        event.preventDefault()
+        dragDepthRef.current = 0
+        setIsShelfDragging(false)
+        const file = event.dataTransfer.files[0]
+        if (file) {
+          setDroppedUploadFile(file)
+          setShowDocumentUpload(true)
+        }
+      }}
+    >
+      {isShelfDragging && (
+        <div
+          role="status"
+          className="pointer-events-none fixed inset-4 z-50 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[var(--accent)] bg-[var(--mac-surface)] p-6 text-center shadow-2xl"
+        >
+          <AppIcon name="upload" tone="blue" size={40} className="mb-3" />
+          <p className="text-lg font-semibold text-[var(--text-primary)]">
+            {lang === 'zh' ? '松开鼠标以导入电子书' : 'Drop to import e-book'}
+          </p>
+          <p className="mt-1 text-sm text-[var(--text-secondary)]">
+            EPUB / MOBI / PDF / TXT / MD
+          </p>
+        </div>
+      )}
       {tagGenerationError && (
-        <div role="alert" className="mb-4 flex items-start gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
-          <AlertCircle size={19} className="mt-0.5 shrink-0 text-amber-500" aria-hidden="true" />
+        <div role="alert" className="mb-4 flex items-start gap-3 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-4 py-3 text-sm text-[var(--status-warning-fg)]">
+          <AlertCircle size={19} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span className="flex-1">{tagGenerationError}</span>
           <button
             type="button"
@@ -1177,7 +1307,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
           <button type="button" className="mac-side-item" onClick={() => { onSidebarSelection?.(); setShowBookLists(true) }}><AppIcon name="settings" size={17} /><span>{lang === 'zh' ? '管理书单' : 'Manage reading lists'}</span></button>
         </>, sidebarSlot
       )}
-      {toolbarSlot && createPortal(<div className="mac-shelf-header-controls">{searchControl}{!dockSlot && addBookControl}</div>, toolbarSlot)}
+      {toolbarSlot && createPortal(<div className="mac-shelf-header-controls">{searchControl}{!dockSlot && importBookControl}{!dockSlot && addBookControl}</div>, toolbarSlot)}
       {dockSlot && createPortal(
         <>
           {books.length > 0 && <button type="button" onClick={() => searchRef.current?.focus()}><AppIcon name="search" size={17} /><span>{lang === 'zh' ? '搜索' : 'Search'}</span></button>}
@@ -1199,7 +1329,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
       </header>
 
       {showShelfOverview && (resumeBook || reviewBook) && (
-      <div className="mac-shelf-overview">
+      <div className="mac-shelf-overview !grid-cols-1 lg:!grid-cols-[minmax(0,1fr)_300px]">
         {resumeBook && (
           <section className="mac-shelf-feature" aria-labelledby="shelf-resume-title">
             <div className="mac-shelf-feature-copy">
@@ -1263,7 +1393,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
       {showCharts && books.length > 0 && <div className="mb-5"><LibraryAnalytics books={books} lang={lang} /></div>}
 
       <div className="bookshelf-toolbar">
-        {!toolbarSlot && <div className="mac-shelf-header-controls">{searchControl}{!dockSlot && addBookControl}</div>}
+        {!toolbarSlot && <div className="mac-shelf-header-controls">{searchControl}{!dockSlot && importBookControl}{!dockSlot && addBookControl}</div>}
         <div className="mac-shelf-inline-filters" data-sidebar={Boolean(sidebarSlot)}>
           {tabs.map(tab => (
             <button key={tab.key} type="button" onClick={() => selectShelfStatus(tab.key)} aria-pressed={!selectedList && activeTab === tab.key} className="mac-shelf-filter">
@@ -1278,6 +1408,19 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
         <div className="mac-shelf-section-heading">
           <h2>{selectedList?.name || tabs.find(tab => tab.key === activeTab)?.label}</h2>
           <div className="mac-shelf-actions">
+            {books.length > 1 && (
+              <select
+                value={sortBy}
+                onChange={event => setSortBy(event.target.value as SortOption)}
+                aria-label={lang === 'zh' ? '排序方式' : 'Sort books'}
+                className="mac-shelf-filter min-h-11 text-xs"
+              >
+                <option value="updated">{lang === 'zh' ? '最近更新' : 'Recently updated'}</option>
+                <option value="title">{lang === 'zh' ? '标题' : 'Title'}</option>
+                <option value="score">{lang === 'zh' ? '评分' : 'Score'}</option>
+                <option value="progress">{lang === 'zh' ? '进度' : 'Progress'}</option>
+              </select>
+            )}
             <button type="button" onClick={() => setShowHighlightImport(true)} className="btn-secondary mac-shelf-action" aria-label={lang === 'zh' ? '导入笔记' : 'Import notes'} data-tip={lang === 'zh' ? '导入笔记（微信读书、Kindle、Readwise 等平台）' : 'Import notes from WeChat Reading, Kindle, Readwise and more'}>
               <AppIcon name="note" size={17} /><span>{lang === 'zh' ? '导入笔记' : 'Import notes'}</span>
             </button>
@@ -1345,7 +1488,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
               <div className="flex gap-2">
                 <button 
                   onClick={handleBatchDelete}
-                  className="btn-secondary text-sm py-2 text-red-400 border-red-400/30 hover:border-red-400"
+                  className="btn-secondary text-sm py-2 text-[var(--status-danger-fg)] border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] hover:opacity-90"
                 >
                   <AppIcon name="trash" size={15} />{lang === 'zh' ? '批量删除' : 'Delete'}
                 </button>
@@ -1371,7 +1514,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                     onClick={() => { setSelectedCategory(null); setSelectedTag(null) }}
                     className={`px-3 py-1 rounded-full text-sm transition-colors ${
                       !selectedCategory 
-                        ? 'bg-[var(--accent)] text-white' 
+                        ? 'bg-[var(--accent)] text-[var(--mac-on-accent)]' 
                         : 'bg-[var(--bg-secondary)] hover:bg-[var(--accent)]/20'
                     }`}
                   >
@@ -1383,7 +1526,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                       onClick={() => { setSelectedCategory(category); setSelectedTag(null) }}
                       className={`px-3 py-1 rounded-full text-sm transition-colors ${
                         selectedCategory === category 
-                          ? 'bg-[var(--accent)] text-white' 
+                          ? 'bg-[var(--accent)] text-[var(--mac-on-accent)]' 
                           : 'bg-[var(--bg-secondary)] hover:bg-[var(--accent)]/20'
                       }`}
                     >
@@ -1406,7 +1549,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                       onClick={() => setSelectedTag(selectedTag === tag.name ? null : tag.name)}
                       className={`px-3 py-1 rounded-full text-sm transition-colors ${
                         selectedTag === tag.name 
-                          ? 'bg-[var(--accent)] text-white' 
+                          ? 'bg-[var(--accent)] text-[var(--mac-on-accent)]' 
                           : 'bg-[var(--bg-secondary)] hover:bg-[var(--accent)]/20'
                       }`}
                     >
@@ -1425,7 +1568,14 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
         <div className="card text-center py-16">
           <AppIcon name="library" tone="blue" size={56} className="mx-auto mb-4" />
           <p className="text-[var(--text-secondary)] text-lg">{books.length ? (lang === 'zh' ? '没有符合当前筛选的书籍' : 'No books match the current filters') : t(lang, 'bookshelf.empty')}</p>
-          {books.length > 0 ? <button type="button" className="btn-secondary mt-4" onClick={() => { clearSearch(); selectShelfStatus('all'); setSelectedTag(null); setSelectedCategory(null) }}>{lang === 'zh' ? '清除筛选' : 'Clear filters'}</button> : <button type="button" onClick={event => openAddModal(event.currentTarget)} className="btn-primary mt-4"><AppIcon name="plus" size={17} />{t(lang, 'bookshelf.addBook')}</button>}
+          {books.length > 0 ? (
+            <button type="button" className="btn-secondary mt-4" onClick={() => { clearSearch(); selectShelfStatus('all'); setSelectedTag(null); setSelectedCategory(null) }}>{lang === 'zh' ? '清除筛选' : 'Clear filters'}</button>
+          ) : (
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+              <button type="button" onClick={() => { setDroppedUploadFile(null); setShowDocumentUpload(true) }} className="btn-secondary"><AppIcon name="upload" size={17} />{lang === 'zh' ? '导入电子书' : 'Import e-book'}</button>
+              <button type="button" onClick={event => openAddModal(event.currentTarget)} className="btn-primary"><AppIcon name="plus" size={17} />{t(lang, 'bookshelf.addBook')}</button>
+            </div>
+          )}
         </div>
       ) : viewMode === 'grid' ? (
         // Grid View
@@ -1476,12 +1626,12 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                 )}
 
                 <button type="button" className="mac-open-cover" onClick={() => handleSelectBook(book)} aria-label={lang === 'zh' ? `打开《${book.name}》` : `Open ${book.name}`} aria-pressed={batchMode ? selectedBooks.has(book.id) : undefined} />
-                <div className={`pointer-events-none absolute ${batchMode ? 'left-8' : 'left-1.5'} top-1.5 inline-flex items-center gap-1 rounded-md border border-white/70 px-1.5 py-1 text-[10px] font-semibold text-white shadow-md sm:text-xs ${
+                <div className={`pointer-events-none absolute ${batchMode ? 'left-8' : 'left-1.5'} top-1.5 z-10 inline-flex items-center gap-1 rounded-md border bg-[var(--mac-surface)] px-1.5 py-1 text-[10px] font-semibold shadow-sm sm:text-xs ${
                   book.status === 'unread'
-                    ? 'bg-gray-600/90'
+                    ? 'border-[var(--border)] text-[var(--text-secondary)]'
                     : book.status === 'reading'
-                      ? 'bg-amber-500/90'
-                      : 'bg-emerald-600/90'
+                      ? 'border-[var(--status-warning-border)] text-[var(--status-warning-fg)]'
+                      : 'border-[var(--status-success-border)] text-[var(--status-success-fg)]'
                 }`}>
                   {getStatusIcon(book.status, 12, true)}
                   {t(lang, `bookshelf.status.${book.status}`)}
@@ -1497,10 +1647,10 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                 )}
 
                 {book.bestScore > 0 && (
-                  <div className={`mac-book-score pointer-events-none absolute bottom-1.5 right-1.5 z-10 inline-flex items-center gap-1 rounded-md border border-white/80 px-2 py-1 text-xs font-semibold shadow-md backdrop-blur-sm ${
+                  <div className={`mac-book-score pointer-events-none absolute bottom-1.5 right-1.5 z-10 inline-flex items-center gap-1 rounded-md border bg-[var(--mac-surface)] px-2 py-1 text-xs font-semibold shadow-sm ${
                     book.bestScore >= 60
-                      ? 'bg-emerald-500/90 text-white'
-                      : 'bg-amber-500/90 text-white'
+                      ? 'border-[var(--status-success-border)] text-[var(--status-success-fg)]'
+                      : 'border-[var(--status-warning-border)] text-[var(--status-warning-fg)]'
                   }`}>
                     <AppIcon name="target" size={13} />
                     {book.bestScore}{lang === 'zh' ? '分' : ''}
@@ -1592,15 +1742,18 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
         )
       )}
 
-      {/* Add/Edit Book Modal */}
+      {/* Book Lists Modal */}
       {showBookLists && (
-        <div className="modal-overlay" onClick={() => setShowBookLists(false)}>
-          <div className="modal-content product-dialog product-dialog-wide max-h-[calc(100dvh-32px)]" onClick={event => event.stopPropagation()}>
+        <ShelfDialog
+          onClose={() => setShowBookLists(false)}
+          className="modal-content product-dialog product-dialog-wide max-h-[calc(100dvh-32px)]"
+          labelledBy="shelf-book-lists-title"
+        >
             <div className="product-dialog-header product-dialog-header-compact">
               <div className="product-dialog-title">
                 <span className="product-dialog-title-icon"><AppIcon name="library" size={18} /></span>
                 <div>
-                  <h2>{lang === 'zh' ? '书单管理' : 'Book Lists'}</h2>
+                  <h2 id="shelf-book-lists-title">{lang === 'zh' ? '书单管理' : 'Book Lists'}</h2>
                   <p>{lang === 'zh' ? '整理主题书单，快速定位要读的书' : 'Organize themed lists and find your next book'}</p>
                 </div>
               </div>
@@ -1617,14 +1770,14 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
             <div className="product-dialog-body">
             <BookListManager
               lang={lang}
+              embedded
               onOpenBook={selected => {
                 setShowBookLists(false)
                 handleSelectBook(selected)
               }}
             />
             </div>
-          </div>
-        </div>
+        </ShelfDialog>
       )}
 
       {(showAddModal || editingBook) && (
@@ -1666,7 +1819,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                     className="btn-secondary min-h-10 shrink-0 !px-3 !text-sm"
                   >
                     <AppIcon name="upload" tone="blue" size={16} />
-                    {lang === 'zh' ? '导入 EPUB / MOBI / PDF' : 'Import EPUB / MOBI / PDF'}
+                    {lang === 'zh' ? '导入 EPUB / MOBI / PDF / TXT / MD' : 'Import EPUB / MOBI / PDF / TXT / MD'}
                   </button>
                 </div>
               )}
@@ -1889,11 +2042,14 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
       {showDocumentUpload && (
         <DocumentUpload
           lang={lang}
+          initialFile={droppedUploadFile}
           onBookAdded={book => {
+            setDroppedUploadFile(null)
             setBooks(getBooks())
             onSelectBook(book, 'reader')
           }}
           onClose={() => {
+            setDroppedUploadFile(null)
             setShowDocumentUpload(false)
             window.requestAnimationFrame(() => addBookButton.current?.focus({ preventScroll: true }))
           }}
@@ -1905,10 +2061,8 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
       {showHighlightImport && (
         <HighlightImportDialog
           lang={lang}
-          onImported={bookId => {
+          onImported={() => {
             setBooks(getBooks())
-            const importedBook = getBook(bookId)
-            if (importedBook) setQuickPractice({ book: importedBook })
           }}
           onClose={() => setShowHighlightImport(false)}
         />
@@ -1925,18 +2079,22 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
 
       {/* Delete Confirm Modal */}
       {deleteConfirmBook && (
-        <div className="modal-overlay" onClick={() => { if (!mutatingBooks) setDeleteConfirmBook(null) }}>
-          <div className="modal-content max-w-sm" onClick={e => e.stopPropagation()}>
+        <ShelfDialog
+          onClose={() => setDeleteConfirmBook(null)}
+          disabled={mutatingBooks}
+          className="modal-content max-w-sm"
+          labelledBy="shelf-delete-book-title"
+        >
             <div className="text-center">
               <AppIcon name="alert" tone="red" size={46} className="mx-auto mb-4" />
-              <h2 className="text-xl font-bold mb-2">
+              <h2 id="shelf-delete-book-title" className="text-xl font-bold mb-2">
                 {lang === 'zh' ? '确认删除' : 'Confirm Delete'}
               </h2>
               <p className="text-[var(--text-secondary)] mb-2">
                 {lang === 'zh' ? '确定要删除这本书吗？' : 'Are you sure you want to delete this book?'}
               </p>
               <p className="font-medium text-lg mb-4">《{deleteConfirmBook.name}》</p>
-              <p className="text-sm text-red-400 mb-6">
+              <p className="text-sm text-[var(--status-danger-fg)] mb-6">
                 {lang === 'zh'
                   ? '可在当前页面撤销；刷新或关闭页面后将无法恢复'
                   : 'You can undo on this page until it is refreshed or closed'}
@@ -1952,23 +2110,26 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                 <button
                   onClick={confirmDelete}
                   disabled={mutatingBooks}
-                  className="flex-1 py-3 px-4 bg-red-500 hover:bg-red-600 text-white rounded-xl transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="flex-1 py-3 px-4 bg-red-600 hover:bg-red-700 text-white rounded-xl transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {mutatingBooks ? (lang === 'zh' ? '删除中...' : 'Deleting...') : (lang === 'zh' ? '确认删除' : 'Delete')}
                 </button>
               </div>
             </div>
-          </div>
-        </div>
+        </ShelfDialog>
       )}
 
       {/* Batch Delete Confirm Modal */}
       {showBatchDeleteConfirm && (
-        <div className="modal-overlay" onClick={() => { if (!mutatingBooks) setShowBatchDeleteConfirm(false) }}>
-          <div className="modal-content max-w-sm" onClick={e => e.stopPropagation()}>
+        <ShelfDialog
+          onClose={() => setShowBatchDeleteConfirm(false)}
+          disabled={mutatingBooks}
+          className="modal-content max-w-sm"
+          labelledBy="shelf-batch-delete-title"
+        >
             <div className="text-center">
               <AppIcon name="alert" tone="red" size={46} className="mx-auto mb-4" />
-              <h2 className="text-xl font-bold mb-2">
+              <h2 id="shelf-batch-delete-title" className="text-xl font-bold mb-2">
                 {lang === 'zh' ? '批量删除确认' : 'Batch Delete Confirm'}
               </h2>
               <p className="text-[var(--text-secondary)] mb-2">
@@ -1976,7 +2137,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                   ? `确定要删除选中的 ${selectedBooks.size} 本书吗？` 
                   : `Delete ${selectedBooks.size} selected books?`}
               </p>
-              <p className="text-sm text-red-400 mb-6">
+              <p className="text-sm text-[var(--status-danger-fg)] mb-6">
                 {lang === 'zh'
                   ? '可在当前页面撤销；刷新或关闭页面后将无法恢复'
                   : 'You can undo on this page until it is refreshed or closed'}
@@ -1992,25 +2153,27 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                 <button
                   onClick={confirmBatchDelete}
                   disabled={mutatingBooks}
-                  className="flex-1 py-3 px-4 bg-red-500 hover:bg-red-600 text-white rounded-xl transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="flex-1 py-3 px-4 bg-red-600 hover:bg-red-700 text-white rounded-xl transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {mutatingBooks ? (lang === 'zh' ? '删除中...' : 'Deleting...') : (lang === 'zh' ? '确认删除' : 'Delete')}
                 </button>
               </div>
             </div>
-          </div>
-        </div>
+        </ShelfDialog>
       )}
 
       {/* Tag Management Modal */}
       {showTagManagement && (
-        <div className="modal-overlay" onClick={() => setShowTagManagement(false)}>
-          <div className="modal-content product-dialog product-dialog-wide max-h-[calc(100dvh-32px)]" onClick={e => e.stopPropagation()}>
+        <ShelfDialog
+          onClose={() => setShowTagManagement(false)}
+          className="modal-content product-dialog product-dialog-wide max-h-[calc(100dvh-32px)]"
+          labelledBy="shelf-tag-management-title"
+        >
             <div className="product-dialog-header product-dialog-header-compact">
               <div className="product-dialog-title">
                 <span className="product-dialog-title-icon"><AppIcon name="tag" size={18} /></span>
                 <div>
-                  <h2>{lang === 'zh' ? '标签管理' : 'Tag Management'}</h2>
+                  <h2 id="shelf-tag-management-title">{lang === 'zh' ? '标签管理' : 'Tag Management'}</h2>
                   <p>{lang === 'zh' ? '统一维护标签和分类，修改会同步到书架' : 'Maintain tags and categories across your bookshelf'}</p>
                 </div>
               </div>
@@ -2027,11 +2190,11 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
             <div className="product-dialog-body">
 
             {/* Warning */}
-            <div className="bg-yellow-500/10 border-2 border-yellow-500/30 rounded-xl p-4 mb-6">
+            <div className="bg-[var(--status-warning-bg)] border-2 border-[var(--status-warning-border)] rounded-xl p-4 mb-6">
               <div className="flex items-start gap-3">
                 <AppIcon name="alert" tone="amber" size={22} />
                 <div>
-                  <h3 className="font-bold text-yellow-600 dark:text-yellow-400 mb-1">
+                  <h3 className="font-bold text-[var(--status-warning-fg)] mb-1">
                     {lang === 'zh' ? '重要提示' : 'Important Notice'}
                   </h3>
                   <p className="text-sm text-[var(--text-secondary)]">
@@ -2109,7 +2272,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                                   <button
                                     onClick={handleUpdateGlobalTag}
                                     disabled={mutatingBooks || !newGlobalTagName.trim() || !newGlobalTagCategory.trim()}
-                                    className="inline-flex min-h-10 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
+                                    className="inline-flex min-h-10 items-center justify-center rounded-lg border border-emerald-700/30 bg-emerald-700 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
                                   >
                                     {mutatingBooks ? (lang === 'zh' ? '保存中...' : 'Saving...') : (lang === 'zh' ? '保存' : 'Save')}
                                   </button>
@@ -2133,7 +2296,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                                   </button>
                                   <button
                                     onClick={() => handleDeleteGlobalTag(tag)}
-                                    className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/8 px-3 py-2 text-sm font-medium text-red-600 transition-colors hover:border-red-500 hover:bg-red-500/14 dark:text-red-300 sm:flex-none"
+                                    className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3 py-2 text-sm font-medium text-[var(--status-danger-fg)] transition-colors hover:opacity-90 sm:flex-none"
                                   >
                                     <AppIcon name="trash" size={14} />{lang === 'zh' ? '删除' : 'Delete'}
                                   </button>
@@ -2169,17 +2332,20 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                 {lang === 'zh' ? '完成' : 'Done'}
               </button>
             </div>
-          </div>
-        </div>
+        </ShelfDialog>
       )}
 
       {/* Delete Tag Confirm Modal */}
       {tagToDelete && (
-        <div className="modal-overlay" onClick={() => { if (!mutatingBooks) setTagToDelete(null) }}>
-          <div className="modal-content max-w-md" onClick={e => e.stopPropagation()}>
+        <ShelfDialog
+          onClose={() => setTagToDelete(null)}
+          disabled={mutatingBooks}
+          className="modal-content max-w-md"
+          labelledBy="shelf-delete-tag-title"
+        >
             <div className="text-center">
               <AppIcon name="alert" tone="red" size={46} className="mx-auto mb-4" />
-              <h2 className="text-xl font-bold mb-2 text-red-500">
+              <h2 id="shelf-delete-tag-title" className="text-xl font-bold mb-2 text-[var(--status-danger-fg)]">
                 {lang === 'zh' ? '确认删除标签' : 'Confirm Delete Tag'}
               </h2>
               <div className="my-4 p-4 bg-[var(--bg-secondary)] rounded-xl">
@@ -2190,8 +2356,8 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                   {tagToDelete.name}
                 </div>
               </div>
-              <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-4 mb-4">
-                <p className="text-sm text-red-600 dark:text-red-400 font-medium mb-2">
+              <div className="bg-[var(--status-danger-bg)] border border-[var(--status-danger-border)] rounded-lg p-4 mb-4">
+                <p className="text-sm text-[var(--status-danger-fg)] font-medium mb-2">
                   <AppIcon name="alert" size={16} />{lang === 'zh' ? '此操作将影响以下内容：' : 'This action will affect:'}
                 </p>
                 <ul className="text-sm text-[var(--text-secondary)] text-left space-y-1">
@@ -2214,14 +2380,13 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                 <button
                   onClick={confirmDeleteGlobalTag}
                   disabled={mutatingBooks}
-                  className="flex-1 py-3 px-4 bg-red-500 hover:bg-red-600 text-white rounded-xl transition-colors font-bold disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="flex-1 py-3 px-4 bg-red-600 hover:bg-red-700 text-white rounded-xl transition-colors font-bold disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {mutatingBooks ? (lang === 'zh' ? '删除中...' : 'Deleting...') : (lang === 'zh' ? '确认删除' : 'Confirm Delete')}
                 </button>
               </div>
             </div>
-          </div>
-        </div>
+        </ShelfDialog>
       )}
     </div>
   )

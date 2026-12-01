@@ -1,6 +1,7 @@
 import type { AssistantSource } from './assistantSources'
 
 export const ASSISTANT_OPEN_EVENT = 'feynman-open-assistant'
+export const ASSISTANT_TOGGLE_EVENT = 'feynman-toggle-assistant'
 
 export interface AssistantOpenRequest {
   prompt?: string
@@ -10,6 +11,10 @@ export interface AssistantOpenRequest {
   bookId?: string
   /** Starts a separate Feynman practice session and preserves the current draft. */
   practice?: boolean
+  /** Immediately sends the prompt after opening (or creating the practice session). */
+  autoSend?: boolean
+  /** Optional system-level coaching instructions kept out of the user-facing bubble. */
+  systemInstruction?: string
 }
 
 export interface AssistantSelectionRequest {

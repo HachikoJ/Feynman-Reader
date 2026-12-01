@@ -47,17 +47,22 @@ export default function QuickPractice({ book, lang, initialNoteId, selection, on
       selectedNote?.chapterTitle ? `${book.name} · ${selectedNote.chapterTitle}` : book.name,
       quote || personalNote
     )
-    const instructions = zh
+    const systemInstruction = zh
       ? `请陪我完成一次围绕一个知识点的费曼练习。先根据我的讲述，指出一处已经讲清的内容和一处最值得检查的地方，再只问一个具体问题，等待我回答。后续每轮根据我的回答继续核对、提示和纠错。需要时请我举例或说明适用条件。引用时给出本轮可见的原文或划线依据，区分原文与个人笔记，资料不足时明确说明。等我尝试修正后，再总结本次修正和一个下次可以重新作答的问题。`
       : `Guide me through a Feynman practice session about one idea. Start by identifying one clear part of my explanation and one point worth checking, then ask one specific question and wait for my answer. Use each subsequent answer to verify, hint, and correct. Ask for an example or applicable conditions when useful. Cite the visible passage or highlight, distinguish source text from personal notes, and state when evidence is insufficient. After I attempt a correction, summarize what changed and one question I can answer again later.`
     const prompt = [
-      instructions,
       source.kind === 'book' ? `${zh ? '书籍' : 'Book'} · ${book.name}` : '',
       quote ? `### ${reviewingQuestion ? (zh ? '复习问题' : 'Review question') : (zh ? '原文划线' : 'Source passage')}\n> ${quote.slice(0, 6_000).replace(/\n/g, '\n> ')}` : '',
       personalNote ? `### ${zh ? '个人笔记' : 'Personal note'}\n> ${personalNote.slice(0, 6_000).replace(/\n/g, '\n> ')}` : '',
       `### ${zh ? '我的理解' : 'My explanation'}\n${explanation.trim()}`
     ].filter(Boolean).join('\n\n')
-    openAssistantWithPrompt(prompt, { bookId: book.id, source, practice: true })
+    openAssistantWithPrompt(prompt, {
+      bookId: book.id,
+      source,
+      practice: true,
+      autoSend: true,
+      systemInstruction
+    })
     onClose()
   }
 
@@ -108,13 +113,13 @@ export default function QuickPractice({ book, lang, initialNoteId, selection, on
           {quote && (
             <div className={overlayStyles.practiceSource}>
               <p className="mb-1 text-xs text-[var(--text-secondary)]">{reviewingQuestion ? (zh ? '复习问题' : 'Review question') : (zh ? '原文划线' : 'Source passage')}</p>
-              <blockquote className="max-h-36 overflow-y-auto whitespace-pre-wrap border-l-2 border-[var(--accent)] pl-3 text-sm leading-6">{quote.slice(0, 6_000)}</blockquote>
+              <blockquote className="whitespace-pre-wrap border-l-2 border-[var(--accent)] pl-3 text-sm leading-6">{quote.slice(0, 6_000)}</blockquote>
             </div>
           )}
           {personalNote && (
             <div className={overlayStyles.practiceSource}>
               <p className="mb-1 text-xs text-[var(--text-secondary)]">{zh ? '个人笔记' : 'Personal note'}</p>
-              <p className="max-h-28 overflow-y-auto whitespace-pre-wrap text-sm leading-6">{personalNote.slice(0, 6_000)}</p>
+              <p className="whitespace-pre-wrap text-sm leading-6">{personalNote.slice(0, 6_000)}</p>
             </div>
           )}
           {(quote.length > 6_000 || personalNote.length > 6_000) && <p className="text-xs text-[var(--text-secondary)]">{zh ? '本次练习展示并带入每段素材的前 6,000 字符。' : 'This practice displays and includes the first 6,000 characters of each passage.'}</p>}
@@ -131,8 +136,8 @@ export default function QuickPractice({ book, lang, initialNoteId, selection, on
             />
           </div>
           <p className="text-xs leading-5 text-[var(--text-secondary)]">{zh
-            ? '将在小助手中预填本次讲述，发送后开始追问，并保存为会话记录。AI 需自行配置 TokenDance，调用费用由你的 TokenDance 账户承担。'
-            : 'Your explanation will be prepared in the assistant. Send it to begin and save the conversation. Configure your own TokenDance key for AI use; charges apply to your TokenDance account.'}</p>
+            ? '点击后将在小助手中自动发起本次费曼追问，并保存为会话记录。AI 需自行配置 TokenDance，调用费用由你的 TokenDance 账户承担。'
+            : 'Clicking continue will automatically start the Feynman coaching session in the assistant and save the conversation. Configure your own TokenDance key for AI use; charges apply to your TokenDance account.'}</p>
         </div>
         <div className="product-dialog-footer !grid grid-cols-2 sm:!flex">
           <button type="button" onClick={onClose} className="btn-secondary min-h-11 min-w-0 !px-2 text-sm !transition-colors sm:!px-3 sm:text-base">{zh ? '稍后练习' : 'Practice later'}</button>

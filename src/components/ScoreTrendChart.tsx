@@ -12,10 +12,20 @@ interface Props {
   embedded?: boolean
 }
 
+const PASSING_SCORE = 60
+
 export default function ScoreTrendChart({ records, lang, compact = false, embedded = false }: Props) {
   const trend = useMemo(() => calculateScoreTrend(records), [records])
 
-  if (records.length === 0) {
+  const scores = useMemo(
+    () =>
+      records
+        .map(r => r.scores?.overall)
+        .filter((s): s is number => typeof s === 'number' && Number.isFinite(s)),
+    [records]
+  )
+
+  if (records.length === 0 || scores.length === 0) {
     return (
       <div className={`bg-[var(--bg-secondary)] rounded-xl p-4 text-center ${compact || embedded ? '' : 'card'}`}>
         <AppIcon name="chart" tone="blue" size={36} className="mx-auto mb-2" />
@@ -26,10 +36,6 @@ export default function ScoreTrendChart({ records, lang, compact = false, embedd
     )
   }
 
-  const scores = records
-    .filter(r => r.scores?.overall)
-    .map(r => r.scores!.overall)
-
   const maxScore = 100
   const minScore = Math.min(...scores, 0)
   const range = maxScore - minScore || 1
@@ -38,7 +44,7 @@ export default function ScoreTrendChart({ records, lang, compact = false, embedd
   const chartHeight = compact ? 80 : 150
   const chartXPadding = 4
   const chartTopPadding = 18
-  const chartBottomPadding = 6
+  const chartBottomPadding = 8
   const plotHeight = chartHeight - chartTopPadding - chartBottomPadding
   const chartBottom = chartHeight - chartBottomPadding
 
@@ -51,9 +57,9 @@ export default function ScoreTrendChart({ records, lang, compact = false, embedd
     return chartTopPadding + (1 - (score - minScore) / range) * plotHeight
   }
 
-  // 生成 SVG 路径
+  // 生成 SVG 路径（仅在 2 个及以上数据点时绘制连线）
   const generatePath = () => {
-    if (scores.length === 0) return ''
+    if (scores.length < 2) return ''
 
     const points = scores.map((score, idx) => {
       const x = getPointX(idx)
@@ -71,23 +77,24 @@ export default function ScoreTrendChart({ records, lang, compact = false, embedd
     return `${linePath} L ${getPointX(scores.length - 1)},${chartBottom} L ${getPointX(0)},${chartBottom} Z`
   }
 
-  // 获取趋势颜色
+  // 获取趋势颜色（与 trend.trend 及 improvement 保持一致）
   const getTrendColor = () => {
-    if (trend.improvement > 20) return '#22c55e' // green
-    if (trend.improvement > 0) return '#315efb' // brand cobalt
-    if (trend.improvement < -10) return '#ef4444' // red
-    return '#f59e0b' // yellow
+    if (trend.trend === 'improving' || trend.improvement > 20) return 'var(--status-success-fg)'
+    if (trend.improvement > 0) return 'var(--accent)'
+    if (trend.trend === 'declining' || trend.improvement < -10) return 'var(--status-danger-fg)'
+    return 'var(--status-warning-fg)'
   }
 
   // 获取趋势图标
   const getTrendIcon = (): { name: AppIconName; tone: AppIconTone } => {
-    if (trend.improvement > 20) return { name: 'rocket', tone: 'green' }
-    if (trend.improvement > 0) return { name: 'trendUp', tone: 'blue' }
-    if (trend.improvement < -10) return { name: 'trendDown', tone: 'red' }
+    if (trend.trend === 'improving' && trend.improvement > 20) return { name: 'rocket', tone: 'green' }
+    if (trend.trend === 'improving' || trend.improvement > 0) return { name: 'trendUp', tone: 'blue' }
+    if (trend.trend === 'declining' || trend.improvement < -10) return { name: 'trendDown', tone: 'red' }
     return { name: 'arrowRight', tone: 'amber' }
   }
 
   const trendColor = getTrendColor()
+  const yAxisTicks = [100, PASSING_SCORE, 0]
 
   if (compact) {
     return (
@@ -99,7 +106,13 @@ export default function ScoreTrendChart({ records, lang, compact = false, embedd
           </h4>
           <div className="flex items-center gap-1 text-sm">
             <AppIcon {...getTrendIcon()} size={16} />
-            <span className={trend.improvement > 0 ? 'text-green-400' : trend.improvement < -10 ? 'text-red-400' : ''}>
+            <span className={
+              trend.trend === 'improving' || trend.improvement > 0
+                ? 'text-[var(--status-success-fg)] font-semibold'
+                : trend.trend === 'declining' || trend.improvement < -10
+                  ? 'text-[var(--status-danger-fg)] font-semibold'
+                  : 'font-semibold'
+            }>
               {trend.current.toFixed(0)}
             </span>
             <span className="text-[var(--text-secondary)]">/ 100</span>
@@ -109,26 +122,33 @@ export default function ScoreTrendChart({ records, lang, compact = false, embedd
         {/* 紧凑型图表 */}
         <div className="flex items-end gap-1 h-12">
           {scores.map((score, idx) => {
-            const height = ((score - minScore) / range) * 100
-            const isBest = score === trend.best
+            const rawHeight = ((score - minScore) / range) * 100
+            const height = Math.max(rawHeight, 6)
+            const isBest = score === trend.best && score > 0
             return (
               <div
                 key={idx}
                 className="flex-1 rounded-t transition-all hover:opacity-80"
                 style={{
                   height: `${height}%`,
-                  backgroundColor: isBest ? '#22c55e' : trendColor,
+                  backgroundColor: isBest ? 'var(--status-success-fg)' : trendColor,
                   opacity: idx === scores.length - 1 ? 1 : 0.7
                 }}
-                title={`#${idx + 1}: ${score}分`}
+                title={lang === 'zh' ? `第 ${idx + 1} 次：${score} 分` : `#${idx + 1}: ${score}`}
               />
             )
           })}
         </div>
 
-        <div className="flex justify-between mt-2 text-xs text-[var(--text-secondary)]">
-          <span>{lang === 'zh' ? '首次' : 'First'}</span>
-          <span>{lang === 'zh' ? '最近' : 'Latest'}</span>
+        <div className={`flex mt-2 text-xs text-[var(--text-secondary)] ${scores.length === 1 ? 'justify-center' : 'justify-between'}`}>
+          {scores.length === 1 ? (
+            <span>{lang === 'zh' ? '第1次' : '1st'}</span>
+          ) : (
+            <>
+              <span>{lang === 'zh' ? '首次' : 'First'}</span>
+              <span>{lang === 'zh' ? '最近' : 'Latest'}</span>
+            </>
+          )}
         </div>
       </div>
     )
@@ -144,7 +164,11 @@ export default function ScoreTrendChart({ records, lang, compact = false, embedd
       {/* 统计概览 */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
         <div className="bg-[var(--bg-secondary)] rounded-lg p-3 text-center">
-          <div className={`text-2xl font-bold ${trend.improvement > 0 ? 'text-green-400' : ''}`}>
+          <div className={`text-2xl font-bold ${
+            trend.current >= PASSING_SCORE
+              ? 'text-[var(--status-success-fg)]'
+              : 'text-[var(--status-warning-fg)]'
+          }`}>
             {trend.current.toFixed(0)}
           </div>
           <div className="text-xs text-[var(--text-secondary)]">
@@ -181,99 +205,149 @@ export default function ScoreTrendChart({ records, lang, compact = false, embedd
 
       {/* 趋势图表 */}
       <div className="bg-[var(--bg-secondary)] rounded-xl p-4 mb-4">
-        <div data-testid="score-trend-plot" className="relative" style={{ height: chartHeight }}>
-          <svg
-            viewBox={`0 0 100 ${chartHeight}`}
-            preserveAspectRatio="none"
-            className="absolute inset-0 h-full w-full overflow-visible"
+        <div className="flex items-stretch gap-2">
+          {/* Y 轴刻度（HTML 层，避免非等比缩放导致字体拉伸） */}
+          <div
+            className="relative w-8 shrink-0 select-none text-right text-[11px] leading-none"
+            style={{ height: chartHeight }}
+            aria-hidden="true"
           >
-            {/* 网格线 */}
-            {[0, 25, 50, 75, 100].map(level => (
+            {yAxisTicks.map(tick => (
+              <span
+                key={tick}
+                className={`absolute right-0 -translate-y-1/2 tabular-nums ${
+                  tick === PASSING_SCORE
+                    ? 'font-semibold text-[var(--status-success-fg)]'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+                style={{ top: getPointY(tick) }}
+              >
+                {tick}
+              </span>
+            ))}
+          </div>
+
+          <div data-testid="score-trend-plot" className="relative min-w-0 flex-1" style={{ height: chartHeight }}>
+            <svg
+              viewBox={`0 0 100 ${chartHeight}`}
+              preserveAspectRatio="none"
+              className="absolute inset-0 h-full w-full overflow-visible"
+            >
+              {/* 网格线 */}
+              {[0, 25, 50, 75, 100].map(level => (
+                <line
+                  key={level}
+                  x1={chartXPadding}
+                  y1={getPointY(level)}
+                  x2={100 - chartXPadding}
+                  y2={getPointY(level)}
+                  stroke="var(--border)"
+                  strokeWidth="0.5"
+                  strokeDasharray="4,4"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))}
+
+              {/* 60 分及格参考线 */}
               <line
-                key={level}
+                data-testid="pass-threshold-line"
                 x1={chartXPadding}
-                y1={getPointY(level)}
+                y1={getPointY(PASSING_SCORE)}
                 x2={100 - chartXPadding}
-                y2={getPointY(level)}
-                stroke="var(--border)"
-                strokeWidth="0.5"
-                strokeDasharray="4,4"
+                y2={getPointY(PASSING_SCORE)}
+                stroke="var(--status-success-fg)"
+                strokeWidth="1.25"
+                strokeDasharray="5,4"
+                opacity="0.7"
                 vectorEffect="non-scaling-stroke"
               />
-            ))}
 
-            {/* 填充区域 */}
-            <path
-              d={generateAreaPath()}
-              fill={trendColor}
-              opacity="0.2"
-            />
-
-            {/* 趋势线 */}
-            <path
-              d={generatePath()}
-              fill="none"
-              stroke={trendColor}
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              vectorEffect="non-scaling-stroke"
-            />
-          </svg>
-
-          {/* Keep labels and markers outside the non-uniformly scaled SVG. */}
-          {scores.map((score, idx) => {
-            const x = getPointX(idx)
-            const y = getPointY(score)
-            const isLast = idx === scores.length - 1
-            const isBest = score === trend.best
-            const markerSize = isLast ? 8 : isBest ? 6 : 4
-
-            return (
-              <div
-                key={idx}
-                data-testid="score-point"
-                className="pointer-events-none absolute"
-                style={{ left: `${x}%`, top: y, transform: 'translate(-50%, -50%)' }}
-              >
-                {isLast && (
-                  <span
-                    data-testid="latest-score-label"
-                    className="absolute bottom-full left-1/2 mb-1 -translate-x-1/2 whitespace-nowrap text-sm font-bold leading-none text-[var(--text-primary)]"
-                  >
-                    {score}
-                  </span>
-                )}
-                <span
-                  className="block rounded-full"
-                  style={{
-                    width: markerSize,
-                    height: markerSize,
-                    backgroundColor: isBest ? '#22c55e' : isLast ? trendColor : 'var(--text-secondary)'
-                  }}
+              {/* 填充区域（>=2 点） */}
+              {scores.length >= 2 && (
+                <path
+                  d={generateAreaPath()}
+                  fill={trendColor}
+                  opacity="0.16"
                 />
-              </div>
-            )
-          })}
+              )}
+
+              {/* 趋势线（>=2 点） */}
+              {scores.length >= 2 && (
+                <path
+                  d={generatePath()}
+                  fill="none"
+                  stroke={trendColor}
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+            </svg>
+
+            {/* Keep labels and markers outside the non-uniformly scaled SVG. */}
+            {scores.map((score, idx) => {
+              const x = getPointX(idx)
+              const y = getPointY(score)
+              const isLast = idx === scores.length - 1
+              const isBest = score === trend.best && score > 0
+              const markerSize = isLast ? 9 : isBest ? 7 : 5
+
+              return (
+                <div
+                  key={idx}
+                  data-testid="score-point"
+                  className="pointer-events-none absolute"
+                  style={{ left: `${x}%`, top: y, transform: 'translate(-50%, -50%)' }}
+                >
+                  {isLast && (
+                    <span
+                      data-testid="latest-score-label"
+                      className="absolute bottom-full left-1/2 mb-1 -translate-x-1/2 whitespace-nowrap text-sm font-bold leading-none text-[var(--text-primary)]"
+                    >
+                      {score}
+                    </span>
+                  )}
+                  <span
+                    className="block rounded-full"
+                    style={{
+                      width: markerSize,
+                      height: markerSize,
+                      backgroundColor: isBest ? 'var(--status-success-fg)' : isLast ? trendColor : 'var(--text-secondary)'
+                    }}
+                  />
+                </div>
+              )
+            })}
+          </div>
         </div>
 
         {/* X轴标签 */}
-        <div className="flex justify-between mt-2 text-xs text-[var(--text-secondary)]">
-          <span>{lang === 'zh' ? '第1次' : '1st'}</span>
-          <span>{lang === 'zh' ? `第${scores.length}次` : `#${scores.length}`}</span>
+        <div className={`mt-2 pl-10 flex text-xs text-[var(--text-secondary)] ${scores.length === 1 ? 'justify-center' : 'justify-between'}`}>
+          {scores.length === 1 ? (
+            <span>{lang === 'zh' ? '第1次' : '1st'}</span>
+          ) : (
+            <>
+              <span>{lang === 'zh' ? '第1次' : '1st'}</span>
+              <span>{lang === 'zh' ? `第${scores.length}次` : `#${scores.length}`}</span>
+            </>
+          )}
         </div>
       </div>
 
       {/* 趋势描述 */}
-      <div className={`rounded-lg p-4 border-2 ${
-        trend.improvement > 20 ? 'border-green-500/30 bg-green-500/5' :
-        trend.improvement > 0 ? 'border-[var(--accent)]/30 bg-[var(--accent)]/5' :
-        trend.improvement < -10 ? 'border-red-500/30 bg-red-500/5' :
-        'border-[var(--border)] bg-[var(--bg-secondary)]'
+      <div className={`rounded-lg p-4 border ${
+        trend.trend === 'improving' || trend.improvement > 20
+          ? 'border-[var(--status-success-border)] bg-[var(--status-success-bg)]'
+          : trend.improvement > 0
+            ? 'border-[var(--accent)]/30 bg-[var(--accent)]/8'
+            : trend.trend === 'declining' || trend.improvement < -10
+              ? 'border-[var(--status-danger-border)] bg-[var(--status-danger-bg)]'
+              : 'border-[var(--border)] bg-[var(--bg-secondary)]'
       }`}>
         <div className="flex items-start gap-3">
           <AppIcon {...getTrendIcon()} size={20} />
-          <pre className="text-sm whitespace-pre-wrap font-sans">
+          <pre className="text-sm whitespace-pre-wrap font-sans text-[var(--text-primary)]">
             {getTrendDescription(trend, lang)}
           </pre>
         </div>
@@ -289,41 +363,52 @@ export default function ScoreTrendChart({ records, lang, compact = false, embedd
             </span>
           </summary>
           <div className="mt-3 space-y-2">
-            {records.slice().reverse().map((record, idx) => (
-              <div
-                key={record.id}
-                className="flex items-center justify-between bg-[var(--bg-secondary)] rounded-lg p-3"
-              >
-                <div className="flex items-center gap-3">
-                  <span className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium ${
-                    record.passed ? 'bg-green-500/20 text-green-400' : 'bg-yellow-500/20 text-yellow-400'
-                  }`}>
-                    {records.length - idx}
-                  </span>
-                  <span className="text-sm text-[var(--text-secondary)]">
-                    {new Date(record.timestamp).toLocaleDateString()}
-                  </span>
-                </div>
-                <div className="flex items-center gap-4">
-                  {record.scores && (
-                    <div className="flex gap-3 text-sm">
-                      <span className="inline-flex items-center gap-1" title={lang === 'zh' ? '准确度' : 'Accuracy'}>
-                        <AppIcon name="target" tone="blue" size={14} /> {record.scores.accuracy}
-                      </span>
-                      <span className="inline-flex items-center gap-1" title={lang === 'zh' ? '完整度' : 'Completeness'}>
-                        <AppIcon name="note" tone="green" size={14} /> {record.scores.completeness}
-                      </span>
-                      <span className="inline-flex items-center gap-1" title={lang === 'zh' ? '清晰度' : 'Clarity'}>
-                        <AppIcon name="message" tone="violet" size={14} /> {record.scores.clarity}
-                      </span>
+            {records.slice().reverse().map((record, idx) => {
+              const overall = typeof record.scores?.overall === 'number' ? record.scores.overall : 0
+              const hasDimensions =
+                typeof record.scores?.accuracy === 'number' &&
+                typeof record.scores?.completeness === 'number' &&
+                typeof record.scores?.clarity === 'number'
+              const isPassed = record.passed || overall >= PASSING_SCORE
+
+              return (
+                <div
+                  key={record.id}
+                  className="flex items-center justify-between bg-[var(--bg-secondary)] rounded-lg p-3"
+                >
+                  <div className="flex items-center gap-3">
+                    <span className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium ${
+                      isPassed
+                        ? 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]'
+                        : 'bg-[var(--status-warning-bg)] text-[var(--status-warning-fg)]'
+                    }`}>
+                      {records.length - idx}
+                    </span>
+                    <span className="text-sm text-[var(--text-secondary)]">
+                      {new Date(record.timestamp).toLocaleDateString()}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-4">
+                    {hasDimensions && record.scores && (
+                      <div className="flex gap-3 text-sm">
+                        <span className="inline-flex items-center gap-1" title={lang === 'zh' ? '准确度' : 'Accuracy'}>
+                          <AppIcon name="target" tone="blue" size={14} /> {record.scores.accuracy}
+                        </span>
+                        <span className="inline-flex items-center gap-1" title={lang === 'zh' ? '完整度' : 'Completeness'}>
+                          <AppIcon name="note" tone="green" size={14} /> {record.scores.completeness}
+                        </span>
+                        <span className="inline-flex items-center gap-1" title={lang === 'zh' ? '清晰度' : 'Clarity'}>
+                          <AppIcon name="message" tone="violet" size={14} /> {record.scores.clarity}
+                        </span>
+                      </div>
+                    )}
+                    <div className={`font-bold ${overall >= PASSING_SCORE ? 'text-[var(--status-success-fg)]' : 'text-[var(--status-warning-fg)]'}`}>
+                      {overall}
                     </div>
-                  )}
-                  <div className={`font-bold ${record.scores?.overall && record.scores.overall >= 60 ? 'text-green-400' : 'text-yellow-400'}`}>
-                    {record.scores?.overall || 0}
                   </div>
                 </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         </details>
       )}

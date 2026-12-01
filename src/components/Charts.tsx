@@ -15,6 +15,7 @@ import {
   PolarRadiusAxis,
   Radar,
   RadarChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -26,11 +27,11 @@ import { LEARNING_PHASES } from '@/lib/feynman-prompts'
 import AppIcon from './AppIcon'
 
 const CHART_COLORS = {
-  accent: '#315efb',
+  accent: '#3459d9',
   cyan: '#28c79a',
   green: '#16a47b',
   amber: '#d5a400',
-  violet: '#ff6b61',
+  violet: '#6366f1',
   muted: '#94a3b8'
 }
 
@@ -48,6 +49,32 @@ function shortDate(timestamp: number, lang: Language): string {
     month: 'numeric',
     day: 'numeric'
   }).format(timestamp)
+}
+
+function formatTooltipTimestamp(timestamp: number, lang: Language): string {
+  return new Intl.DateTimeFormat(lang === 'zh' ? 'zh-CN' : 'en-US', {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  }).format(timestamp)
+}
+
+function deduplicateDateLabels(points: ScorePoint[]): ScorePoint[] {
+  const totals = new Map<string, number>()
+  points.forEach(point => {
+    totals.set(point.label, (totals.get(point.label) || 0) + 1)
+  })
+  const seen = new Map<string, number>()
+  return points.map(point => {
+    if ((totals.get(point.label) || 0) <= 1) return point
+    const nextIndex = (seen.get(point.label) || 0) + 1
+    seen.set(point.label, nextIndex)
+    return {
+      ...point,
+      label: `${point.label} #${nextIndex}`
+    }
+  })
 }
 
 function getQAScore(book: Book, recordIndex: number): number | null {
@@ -72,15 +99,17 @@ export function buildLibraryScoreTrend(books: Book[], lang: Language): ScorePoin
     book.qaPracticeRecords?.forEach((record, index) => {
       const score = getQAScore(book, index)
       if (score === null) return
+      const timestamp = record.updatedAt || record.createdAt
       points.push({
-        timestamp: record.updatedAt || record.createdAt,
-        label: shortDate(record.updatedAt || record.createdAt, lang),
+        timestamp,
+        label: shortDate(timestamp, lang),
         score,
         bookName: book.name
       })
     })
   })
-  return points.sort((left, right) => left.timestamp - right.timestamp).slice(-24)
+  const sorted = points.sort((left, right) => left.timestamp - right.timestamp).slice(-24)
+  return deduplicateDateLabels(sorted)
 }
 
 export function buildBookScoreTrend(book: Book, lang: Language): ScorePoint[] {
@@ -90,27 +119,32 @@ export function buildBookScoreTrend(book: Book, lang: Language): ScorePoint[] {
       timestamp: record.createdAt,
       label: shortDate(record.createdAt, lang),
       score: record.scores.overall,
-      teaching: record.scores.overall
+      teaching: record.scores.overall,
+      bookName: book.name
     })
   })
   book.qaPracticeRecords?.forEach((record, index) => {
     const score = getQAScore(book, index)
     if (score === null) return
+    const timestamp = record.updatedAt || record.createdAt
     points.push({
-      timestamp: record.updatedAt || record.createdAt,
-      label: shortDate(record.updatedAt || record.createdAt, lang),
+      timestamp,
+      label: shortDate(timestamp, lang),
       score,
-      qa: score
+      qa: score,
+      bookName: book.name
     })
   })
-  return points.sort((left, right) => left.timestamp - right.timestamp)
+  return deduplicateDateLabels(points.sort((left, right) => left.timestamp - right.timestamp))
 }
 
 function ChartTooltipStyle() {
   return {
-    backgroundColor: 'var(--bg-card)',
+    backgroundColor: 'var(--mac-surface, var(--bg-card))',
+    opacity: 1,
     border: '1px solid var(--border)',
-    borderRadius: 8,
+    borderRadius: 10,
+    boxShadow: '0 8px 24px rgba(15, 23, 42, 0.16)',
     color: 'var(--text-primary)',
     fontSize: 12
   }
@@ -155,8 +189,8 @@ export function LibraryAnalytics({ books, lang }: { books: Book[]; lang: Languag
           </h3>
           <ResponsiveContainer width="100%" height={230}>
             <PieChart>
-              <Pie data={statusData} dataKey="value" nameKey="name" innerRadius={55} outerRadius={82} paddingAngle={3}>
-                {statusData.map(item => <Cell key={item.name} fill={item.color} />)}
+              <Pie data={statusData} dataKey="value" nameKey="name" innerRadius={55} outerRadius={82} paddingAngle={3} stroke="none">
+                {statusData.map(item => <Cell key={item.name} fill={item.color} stroke="none" />)}
               </Pie>
               <Tooltip contentStyle={ChartTooltipStyle()} />
               <Legend wrapperStyle={{ fontSize: 12 }} />
@@ -167,7 +201,7 @@ export function LibraryAnalytics({ books, lang }: { books: Book[]; lang: Languag
         <section className="card p-4">
           <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
             <AppIcon name="route" tone="green" size={17} />
-            {lang === 'zh' ? '六阶段完成人数' : 'Six-phase completion'}
+            {lang === 'zh' ? '六阶段完成进度' : 'Six-phase progress'}
           </h3>
           <ResponsiveContainer width="100%" height={230}>
             <BarChart data={phaseData}>
@@ -178,7 +212,7 @@ export function LibraryAnalytics({ books, lang }: { books: Book[]; lang: Languag
                 const item = phaseData[Number(label) - 1]
                 return item?.phase || label
               }} />
-              <Bar dataKey="completed" name={lang === 'zh' ? '完成人数' : 'Completed'} fill={CHART_COLORS.green} radius={[5, 5, 0, 0]} />
+              <Bar dataKey="completed" name={lang === 'zh' ? '已完成书籍' : 'Completed books'} fill={CHART_COLORS.green} radius={[5, 5, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </section>
@@ -195,7 +229,28 @@ export function LibraryAnalytics({ books, lang }: { books: Book[]; lang: Languag
               <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
               <XAxis dataKey="label" tick={{ fill: 'var(--text-secondary)', fontSize: 11 }} />
               <YAxis domain={[0, 100]} tick={{ fill: 'var(--text-secondary)', fontSize: 11 }} width={34} />
-              <Tooltip contentStyle={ChartTooltipStyle()} />
+              <ReferenceLine
+                y={60}
+                stroke="var(--status-success-fg)"
+                strokeDasharray="4 4"
+                label={{
+                  value: lang === 'zh' ? '及格线 60' : 'Pass 60',
+                  position: 'insideTopRight',
+                  fill: 'var(--status-success-fg)',
+                  fontSize: 11
+                }}
+              />
+              <Tooltip
+                contentStyle={ChartTooltipStyle()}
+                labelFormatter={(label, payload) => {
+                  const point = payload?.[0]?.payload as ScorePoint | undefined
+                  if (!point) return String(label)
+                  const time = formatTooltipTimestamp(point.timestamp, lang)
+                  return point.bookName
+                    ? (lang === 'zh' ? `《${point.bookName}》 · ${time}` : `${point.bookName} · ${time}`)
+                    : time
+                }}
+              />
               <Line type="monotone" dataKey="score" name={lang === 'zh' ? '评分' : 'Score'} stroke={CHART_COLORS.violet} strokeWidth={2.5} dot={{ r: 3 }} activeDot={{ r: 5 }} />
             </LineChart>
           </ResponsiveContainer>
@@ -246,7 +301,7 @@ export function BookLearningAnalytics({ book, lang }: { book: Book; lang: Langua
               <PolarGrid stroke="var(--border)" />
               <PolarAngleAxis dataKey="subject" tick={{ fill: 'var(--text-secondary)', fontSize: 11 }} />
               <PolarRadiusAxis domain={[0, 100]} tick={{ fill: 'var(--text-secondary)', fontSize: 10 }} />
-              <Radar dataKey="value" name={lang === 'zh' ? '掌握度' : 'Mastery'} stroke={CHART_COLORS.violet} fill={CHART_COLORS.violet} fillOpacity={0.25} strokeWidth={2} />
+              <Radar dataKey="value" name={lang === 'zh' ? '掌握度' : 'Mastery'} stroke={CHART_COLORS.accent} fill={CHART_COLORS.violet} fillOpacity={0.25} strokeWidth={2} />
               <Tooltip contentStyle={ChartTooltipStyle()} />
             </RadarChart>
           </ResponsiveContainer>
@@ -263,7 +318,28 @@ export function BookLearningAnalytics({ book, lang }: { book: Book; lang: Langua
                 <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
                 <XAxis dataKey="label" tick={{ fill: 'var(--text-secondary)', fontSize: 11 }} />
                 <YAxis domain={[0, 100]} tick={{ fill: 'var(--text-secondary)', fontSize: 11 }} width={34} />
-                <Tooltip contentStyle={ChartTooltipStyle()} />
+                <ReferenceLine
+                  y={60}
+                  stroke="var(--status-success-fg)"
+                  strokeDasharray="4 4"
+                  label={{
+                    value: lang === 'zh' ? '及格线 60' : 'Pass 60',
+                    position: 'insideTopRight',
+                    fill: 'var(--status-success-fg)',
+                    fontSize: 11
+                  }}
+                />
+                <Tooltip
+                  contentStyle={ChartTooltipStyle()}
+                  labelFormatter={(label, payload) => {
+                    const point = payload?.[0]?.payload as ScorePoint | undefined
+                    if (!point) return String(label)
+                    const time = formatTooltipTimestamp(point.timestamp, lang)
+                    return point.bookName
+                      ? (lang === 'zh' ? `《${point.bookName}》 · ${time}` : `${point.bookName} · ${time}`)
+                      : time
+                  }}
+                />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 <Line connectNulls type="monotone" dataKey="teaching" name={lang === 'zh' ? '教学模拟' : 'Teaching'} stroke={CHART_COLORS.accent} strokeWidth={2.5} dot={{ r: 3 }} />
                 <Line connectNulls type="monotone" dataKey="qa" name={lang === 'zh' ? '角色问答' : 'Persona Q&A'} stroke={CHART_COLORS.amber} strokeWidth={2.5} dot={{ r: 3 }} />

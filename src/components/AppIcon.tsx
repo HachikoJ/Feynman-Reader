@@ -144,10 +144,10 @@ const tones: Record<AppIconTone, string> = {
   inherit: '',
   accent: 'text-[var(--accent)]',
   blue: 'text-[var(--accent)]',
-  cyan: 'text-[var(--success)]',
-  green: 'text-emerald-600 dark:text-emerald-400',
-  amber: 'text-amber-600 dark:text-amber-400',
-  red: 'text-red-600 dark:text-red-400',
+  cyan: 'text-[var(--status-success-fg)]',
+  green: 'text-[var(--status-success-fg)]',
+  amber: 'text-[var(--status-warning-fg)]',
+  red: 'text-[var(--status-danger-fg)]',
   violet: 'text-[var(--accent-secondary)]',
   muted: 'text-[var(--text-secondary)]'
 }

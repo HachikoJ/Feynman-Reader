@@ -304,9 +304,9 @@ export interface ProgressRecord {
   type: 'teaching' | 'qa'
   timestamp: number
   scores?: {
-    accuracy: number
-    completeness: number
-    clarity: number
+    accuracy?: number
+    completeness?: number
+    clarity?: number
     overall: number
   }
   passed: boolean
@@ -336,23 +336,49 @@ export function calculateScoreTrend(records: ProgressRecord[]): ScoreTrend {
     }
   }
 
-  const scores = records.map(r => r.scores?.overall || 0).filter(s => s > 0)
-  const current = scores[scores.length - 1] || 0
-  const best = Math.max(...scores, 0)
+  const scores = records
+    .map(r => r.scores?.overall)
+    .filter((s): s is number => typeof s === 'number' && Number.isFinite(s))
+
+  if (scores.length === 0) {
+    return {
+      records,
+      current: 0,
+      best: 0,
+      average: 0,
+      trend: 'stable',
+      improvement: 0
+    }
+  }
+
+  const current = scores[scores.length - 1]
+  const best = Math.max(...scores)
   const average = scores.reduce((a, b) => a + b, 0) / scores.length
 
-  // 计算趋势（比较最近3次和之前3次的平均分）
+  // 计算趋势：6 次及以上比较最近 3 次与之前 3 次；2-5 次比较后半段与前半段，避免与进步幅度矛盾
   let trend: 'improving' | 'stable' | 'declining' = 'stable'
   if (scores.length >= 6) {
     const recentAvg = scores.slice(-3).reduce((a, b) => a + b, 0) / 3
     const earlierAvg = scores.slice(-6, -3).reduce((a, b) => a + b, 0) / 3
     if (recentAvg > earlierAvg + 5) trend = 'improving'
     else if (recentAvg < earlierAvg - 5) trend = 'declining'
+  } else if (scores.length >= 2) {
+    const split = Math.floor(scores.length / 2)
+    const earlier = scores.slice(0, split)
+    const recent = scores.slice(split)
+    const earlierAvg = earlier.reduce((a, b) => a + b, 0) / earlier.length
+    const recentAvg = recent.reduce((a, b) => a + b, 0) / recent.length
+    if (recentAvg > earlierAvg + 5) trend = 'improving'
+    else if (recentAvg < earlierAvg - 5) trend = 'declining'
   }
 
-  // 计算相对于第一次的改善程度
-  const first = scores[0] || 0
-  const improvement = first > 0 ? ((current - first) / first) * 100 : 0
+  // 计算相对于第一次的改善程度（兼容首次 0 分，避免 NaN/Infinity）
+  const first = scores[0]
+  const improvement = first > 0
+    ? ((current - first) / first) * 100
+    : current > 0
+      ? 100
+      : 0
 
   return {
     records,

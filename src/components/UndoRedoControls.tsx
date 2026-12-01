@@ -26,6 +26,7 @@ export default function UndoRedoControls({ lang }: Props) {
   const [busy, setBusy] = useState(false)
   const operationInFlightRef = useRef(false)
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const showStatus = useCallback((message: string) => {
     setStatusMessage(message)
@@ -46,11 +47,12 @@ export default function UndoRedoControls({ lang }: Props) {
       unsubscribe()
       window.removeEventListener('undo-redo-status', handleShortcutStatus)
       if (statusTimerRef.current) clearTimeout(statusTimerRef.current)
+      if (hintTimerRef.current) clearTimeout(hintTimerRef.current)
     }
   }, [showStatus])
 
   const handleUndo = async () => {
-    if (operationInFlightRef.current) return
+    if (operationInFlightRef.current || !undoRedoManager.canUndo()) return
     operationInFlightRef.current = true
     setBusy(true)
     try {
@@ -60,7 +62,8 @@ export default function UndoRedoControls({ lang }: Props) {
         return
       }
       setShowHint(true)
-      setTimeout(() => setShowHint(false), 2000)
+      if (hintTimerRef.current) clearTimeout(hintTimerRef.current)
+      hintTimerRef.current = setTimeout(() => setShowHint(false), 2000)
     } finally {
       operationInFlightRef.current = false
       setBusy(false)
@@ -68,7 +71,7 @@ export default function UndoRedoControls({ lang }: Props) {
   }
 
   const handleRedo = async () => {
-    if (operationInFlightRef.current) return
+    if (operationInFlightRef.current || !undoRedoManager.canRedo()) return
     operationInFlightRef.current = true
     setBusy(true)
     try {
@@ -78,7 +81,8 @@ export default function UndoRedoControls({ lang }: Props) {
         return
       }
       setShowHint(true)
-      setTimeout(() => setShowHint(false), 2000)
+      if (hintTimerRef.current) clearTimeout(hintTimerRef.current)
+      hintTimerRef.current = setTimeout(() => setShowHint(false), 2000)
     } finally {
       operationInFlightRef.current = false
       setBusy(false)
@@ -106,7 +110,7 @@ export default function UndoRedoControls({ lang }: Props) {
           className={`
             flex items-center gap-2 px-4 py-2.5 rounded-xl transition-all font-medium
             ${canUndo
-              ? 'bg-[var(--bg-secondary)] hover:bg-[var(--accent)] hover:text-white text-[var(--text-primary)]'
+              ? 'bg-[var(--bg-secondary)] hover:bg-[var(--accent)] hover:text-[var(--mac-on-accent,#fff)] text-[var(--text-primary)]'
               : 'opacity-40 cursor-not-allowed text-[var(--text-secondary)]'
             }
           `}
@@ -131,7 +135,7 @@ export default function UndoRedoControls({ lang }: Props) {
           className={`
             flex items-center gap-2 px-4 py-2.5 rounded-xl transition-all font-medium
             ${canRedo
-              ? 'bg-[var(--bg-secondary)] hover:bg-[var(--accent)] hover:text-white text-[var(--text-primary)]'
+              ? 'bg-[var(--bg-secondary)] hover:bg-[var(--accent)] hover:text-[var(--mac-on-accent,#fff)] text-[var(--text-primary)]'
               : 'opacity-40 cursor-not-allowed text-[var(--text-secondary)]'
             }
           `}
@@ -153,7 +157,7 @@ export default function UndoRedoControls({ lang }: Props) {
             <button
               onClick={() => { if (!busy) undoRedoManager.clear() }}
               disabled={busy}
-              className="px-3 py-2.5 rounded-xl text-[var(--text-secondary)] hover:text-red-400 hover:bg-red-400/10 transition-all"
+              className="px-3 py-2.5 rounded-xl text-[var(--text-secondary)] hover:text-[var(--status-danger-fg,#dc2626)] hover:bg-[var(--status-danger-bg,rgba(220,38,38,0.1))] transition-all"
               aria-label={lang === 'zh' ? '清空历史' : 'Clear history'}
               data-tip={lang === 'zh' ? '清空历史' : 'Clear history'}
             >
@@ -167,7 +171,7 @@ export default function UndoRedoControls({ lang }: Props) {
       )}
 
       {statusMessage && (
-        <div role="alert" className="max-w-sm rounded-lg border border-red-500/40 bg-[var(--bg-card)] px-4 py-2 text-sm text-red-500 shadow-lg">
+        <div role="alert" className="max-w-sm rounded-lg border border-[var(--status-danger-border,rgba(220,38,38,0.4))] bg-[var(--bg-card)] px-4 py-2 text-sm text-[var(--status-danger-fg,#dc2626)] shadow-lg">
           {statusMessage}
         </div>
       )}
@@ -190,9 +194,11 @@ export function useUndoRedoShortcuts(lang: Language) {
     let shortcutInFlight = false
     const handleKeyDown = async (e: KeyboardEvent) => {
       if (isEditableShortcutTarget(e.target)) return
+      const key = e.key.toLowerCase()
 
-      // Ctrl+Z 撤销
-      if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey) {
+      // Ctrl+Z / Cmd+Z 撤销
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && key === 'z' && !e.shiftKey) {
+        if (!undoRedoManager.canUndo()) return
         e.preventDefault()
         if (shortcutInFlight) return
         shortcutInFlight = true
@@ -205,9 +211,11 @@ export function useUndoRedoShortcuts(lang: Language) {
         } finally {
           shortcutInFlight = false
         }
+        return
       }
-      // Ctrl+Y 或 Ctrl+Shift+Z 重做
-      if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || (e.key === 'z' && e.shiftKey))) {
+      // Ctrl+Y 或 Ctrl+Shift+Z / Cmd+Shift+Z 重做
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (key === 'y' || (key === 'z' && e.shiftKey))) {
+        if (!undoRedoManager.canRedo()) return
         e.preventDefault()
         if (shortcutInFlight) return
         shortcutInFlight = true

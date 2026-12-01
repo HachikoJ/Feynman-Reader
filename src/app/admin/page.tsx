@@ -1,8 +1,10 @@
 import type { Metadata } from 'next'
 import { headers } from 'next/headers'
 import { notFound } from 'next/navigation'
+import { ArrowLeft, ShieldCheck } from 'lucide-react'
 import { requireAdminIdentity, requireAdminSession } from '@/lib/server/adminAuth'
 import { getPersistence } from '@/lib/server/persistence'
+import prefStyles from '@/components/PreferenceSurfaces.module.css'
 import AdminWorkbench from './Workbench'
 
 export const dynamic = 'force-dynamic'
@@ -26,16 +28,44 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   const query = await searchParams
   if (!auth.ok) {
     const error = typeof query.authError === 'string' ? authErrors[query.authError] : undefined
-    return <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6">
-      <a href="/account/" className="mb-8 text-sm text-[var(--accent)]">返回个人中心</a>
-      <h1 className="text-xl font-semibold">系统管理员认证</h1>
-      <form action="/api/admin/session/" method="post" className="mt-6 space-y-4">
-        <label htmlFor="admin-code" className="block text-sm">动态验证码</label>
-        <input id="admin-code" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required className="w-full rounded-md border border-[var(--border)] bg-[var(--bg-secondary)] p-3 text-center text-xl" />
-        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-        <button type="submit" className="btn-primary min-h-11 w-full">进入系统管理</button>
-      </form>
-    </main>
+    return (
+      <main className={prefStyles.route}>
+        <section className={prefStyles.login} aria-labelledby="admin-mfa-title">
+          <a href="/account/" className={`mac-glass ${prefStyles.backControl}`}>
+            <ArrowLeft size={16} aria-hidden="true" />
+            返回个人中心
+          </a>
+          <div className={`mac-surface ${prefStyles.loginPanel} ${prefStyles.activatedPanel}`}>
+            <div className={prefStyles.loginIcon}>
+              <ShieldCheck size={26} aria-hidden="true" />
+            </div>
+            <h1 id="admin-mfa-title" className={prefStyles.pageTitle}>系统管理员认证</h1>
+            <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">请输入认证器中的 6 位动态验证码以进入系统管理。</p>
+            <form action="/api/admin/session/" method="post" className="mt-6 space-y-4">
+              <div>
+                <label htmlFor="admin-code" className="mb-1.5 block text-sm font-medium text-[var(--text-primary)]">动态验证码</label>
+                <input
+                  id="admin-code"
+                  name="code"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  required
+                  className="input-field min-h-12 w-full text-center font-mono text-xl tracking-[0.25em]"
+                />
+              </div>
+              {error && (
+                <p role="alert" className="rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-sm text-[var(--status-danger-fg)]">
+                  {error}
+                </p>
+              )}
+              <button type="submit" className="btn-primary min-h-11 w-full">进入系统管理</button>
+            </form>
+          </div>
+        </section>
+      </main>
+    )
   }
   const store = getPersistence()
   await store.writeAdminAuditLog?.({ adminUserId: auth.userId, action: 'admin_data_page_viewed', metadata: {

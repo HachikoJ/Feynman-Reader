@@ -334,8 +334,9 @@ export function extractSectionBody(content: string, section: ReaderSection): str
   if (!section.title) return raw
   const newlineIndex = raw.indexOf('\n')
   if (newlineIndex < 0) return raw
-  const firstLine = raw.slice(0, newlineIndex).trim()
-  if (firstLine !== section.title.trim()) return raw
+  const firstLine = raw.slice(0, newlineIndex).trim().replace(/^#{1,6}\s+/, '').trim()
+  const normalizedTitle = section.title.trim().replace(/^#{1,6}\s+/, '').trim()
+  if (firstLine !== normalizedTitle) return raw
   return raw.slice(newlineIndex + 1).replace(/^\n+/, '')
 }
 

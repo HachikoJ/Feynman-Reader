@@ -1,7 +1,7 @@
 'use client'
 
-import { useEffect, useId, useRef, useState } from 'react'
-import { Language } from '@/lib/i18n'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import type { Language } from '@/lib/i18n'
 import {
   AppDialogRequest,
   AppDialogResult,
@@ -9,9 +9,10 @@ import {
   subscribeToAppDialogs
 } from '@/lib/appDialog'
 import AppIcon, { AppIconName, AppIconTone } from './AppIcon'
+import { keepTaskDialogFocus } from './useTaskDialogFocus'
 
 interface Props {
-  lang: Language
+  lang?: Language
 }
 
 const TONE_CONFIG: Record<AppDialogTone, {
@@ -22,33 +23,53 @@ const TONE_CONFIG: Record<AppDialogTone, {
   danger: {
     icon: 'alert',
     iconTone: 'red',
-    confirmClass: 'bg-red-500 hover:bg-red-600 text-white'
+    confirmClass: 'rounded-full bg-red-600 px-4 py-3 font-medium text-white transition-colors hover:bg-red-700'
   },
   warning: {
     icon: 'alert',
     iconTone: 'amber',
-    confirmClass: 'bg-amber-500 hover:bg-amber-600 text-white'
+    confirmClass: 'rounded-full bg-amber-700 px-4 py-3 font-medium text-white transition-colors hover:bg-amber-800'
   },
   info: {
     icon: 'info',
     iconTone: 'blue',
-    confirmClass: 'bg-[var(--accent)] hover:opacity-90 text-white'
+    confirmClass: 'btn-primary px-4 py-3'
   },
   success: {
     icon: 'success',
     iconTone: 'green',
-    confirmClass: 'bg-emerald-500 hover:bg-emerald-600 text-white'
+    confirmClass: 'rounded-full bg-emerald-700 px-4 py-3 font-medium text-white transition-colors hover:bg-emerald-800'
   }
+}
+
+function readDocumentLang(): Language {
+  if (typeof document === 'undefined') return 'zh'
+  return document.documentElement.lang?.toLowerCase().startsWith('en') ? 'en' : 'zh'
 }
 
 export default function AppDialogHost({ lang }: Props) {
   const [queue, setQueue] = useState<AppDialogRequest[]>([])
   const [inputValue, setInputValue] = useState('')
+  const [docLang, setDocLang] = useState<Language>('zh')
+  const dialogRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const confirmRef = useRef<HTMLButtonElement>(null)
+  const previousFocusRef = useRef<HTMLElement | null>(null)
   const titleId = useId()
   const messageId = useId()
   const active = queue[0] || null
+  const activeId = active?.id ?? null
+  const resolvedLang = lang ?? docLang
+
+  useEffect(() => {
+    if (lang) return
+    const syncLang = () => setDocLang(readDocumentLang())
+    syncLang()
+    if (typeof MutationObserver === 'undefined') return
+    const observer = new MutationObserver(syncLang)
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
+    return () => observer.disconnect()
+  }, [lang])
 
   useEffect(() => subscribeToAppDialogs(request => {
     setQueue(current => [...current, request])
@@ -56,12 +77,24 @@ export default function AppDialogHost({ lang }: Props) {
 
   useEffect(() => {
     if (!active) return
+    if (!previousFocusRef.current && document.activeElement instanceof HTMLElement) {
+      previousFocusRef.current = document.activeElement
+    }
     setInputValue(active.defaultValue || '')
     const frame = requestAnimationFrame(() => {
-      if (active.kind === 'prompt') inputRef.current?.focus()
-      else confirmRef.current?.focus()
+      if (active.kind === 'prompt') inputRef.current?.focus({ preventScroll: true })
+      else confirmRef.current?.focus({ preventScroll: true })
     })
     return () => cancelAnimationFrame(frame)
+  }, [active, activeId])
+
+  useEffect(() => {
+    if (active) return
+    const previous = previousFocusRef.current
+    previousFocusRef.current = null
+    if (previous && previous.isConnected) {
+      previous.focus({ preventScroll: true })
+    }
   }, [active])
 
   useEffect(() => {
@@ -73,37 +106,42 @@ export default function AppDialogHost({ lang }: Props) {
     }
   }, [active])
 
-  const finish = (result: AppDialogResult) => {
+  const finish = useCallback((result: AppDialogResult) => {
     if (!active) return
     setQueue(current => current.slice(1))
     active.resolve(result)
-  }
+  }, [active])
 
-  const cancel = () => {
+  const cancel = useCallback(() => {
     if (!active) return
     if (active.kind === 'alert') finish(undefined)
     else if (active.kind === 'confirm') finish(false)
     else finish(null)
-  }
+  }, [active, finish])
 
   useEffect(() => {
     if (!active) return
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') cancel()
-      if (event.key === 'Enter' && active.kind === 'prompt') finish(inputValue)
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        cancel()
+      } else if (event.key === 'Enter' && active.kind === 'prompt') {
+        event.preventDefault()
+        finish(inputValue)
+      }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  })
+  }, [active, cancel, finish, inputValue])
 
   if (!active) return null
 
   const tone = active.tone || 'info'
   const config = TONE_CONFIG[tone]
   const confirmText = active.confirmText || (active.kind === 'alert'
-    ? (lang === 'zh' ? '我知道了' : 'Got it')
-    : (lang === 'zh' ? '确认' : 'Confirm'))
-  const cancelText = active.cancelText || (lang === 'zh' ? '取消' : 'Cancel')
+    ? (resolvedLang === 'zh' ? '我知道了' : 'Got it')
+    : (resolvedLang === 'zh' ? '确认' : 'Confirm'))
+  const cancelText = active.cancelText || (resolvedLang === 'zh' ? '取消' : 'Cancel')
 
   return (
     <div
@@ -115,7 +153,13 @@ export default function AppDialogHost({ lang }: Props) {
       aria-describedby={messageId}
       onClick={cancel}
     >
-      <div className="modal-content brand-dialog max-w-sm" onClick={event => event.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="modal-content mac-dialog max-w-sm"
+        onClick={event => event.stopPropagation()}
+        onKeyDown={keepTaskDialogFocus}
+      >
         <div className="text-center">
           <AppIcon name={config.icon} tone={config.iconTone} size={46} className="mx-auto mb-4" />
           <h2 id={titleId} className="mb-2 text-xl font-bold">{active.title}</h2>
@@ -146,7 +190,7 @@ export default function AppDialogHost({ lang }: Props) {
               ref={confirmRef}
               type="button"
               onClick={() => finish(active.kind === 'prompt' ? inputValue : true)}
-              className={`flex-1 rounded-xl px-4 py-3 font-medium transition-colors ${config.confirmClass}`}
+              className={`flex-1 ${config.confirmClass}`}
             >
               {confirmText}
             </button>

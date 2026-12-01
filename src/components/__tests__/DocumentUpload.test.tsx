@@ -60,3 +60,12 @@ it('keeps the parsed source and form available when saving fails', async () => {
   expect(screen.getByText(/主动回忆有助于检验理解/, { selector: 'pre' })).toBeInTheDocument()
   expect(onBookAdded).not.toHaveBeenCalled()
 })
+
+it('supports dragging and dropping a book file onto the upload dropzone', async () => {
+  render(<DocumentUpload lang="zh" onBookAdded={jest.fn()} onClose={jest.fn()} />)
+  const dropzone = screen.getByRole('button', { name: /点击或拖拽电子书/ })
+  const file = new File(['source'], '学习之道.epub')
+  fireEvent.drop(dropzone, { dataTransfer: { files: [file] } })
+  await screen.findByText('检查解析结果')
+  expect(parseDocument).toHaveBeenCalledWith(file)
+})

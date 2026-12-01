@@ -215,3 +215,235 @@ export function buildBookmarkSnippet(text: string, maxLength = 80): string {
   const head = boundary > maxLength * 0.6 ? clipped.slice(0, boundary) : clipped
   return `${head.trimEnd()}…`
 }
+
+const ANNOTATION_SKIP_SELECTOR = '.katex, .katex-mathml, script, style, svg, button, input, textarea, [data-reader-skip-annotation]'
+const BLOCK_ANCESTOR_SELECTOR = 'p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, tr, td, th, div, section, article'
+
+export interface DomAnnotationOptions {
+  highlights: NoteRecord[]
+  bodyStart: number
+  searchKeyword?: string
+  searchOffsets?: number[]
+  activeSearchOffset?: number | null
+  maxRanges?: number
+}
+
+interface TextNodeSlice {
+  node: Text
+  start: number
+  end: number
+}
+
+interface DomRestorer {
+  parent: Node
+  originalNode: Text
+  insertedNodes: Node[]
+}
+
+interface IndexedRange {
+  start: number
+  end: number
+}
+
+function findClosestOccurrence(haystack: string, needle: string, preferredOffset?: number): number {
+  if (!needle) return -1
+  let best = haystack.indexOf(needle)
+  if (best < 0 || preferredOffset === undefined || !Number.isFinite(preferredOffset)) return best
+  let cursor = best + Math.max(1, needle.length)
+  while (cursor < haystack.length) {
+    const next = haystack.indexOf(needle, cursor)
+    if (next < 0) break
+    if (Math.abs(next - preferredOffset) < Math.abs(best - preferredOffset)) best = next
+    cursor = next + Math.max(1, needle.length)
+  }
+  return best
+}
+
+function collectAnnotatableTextNodes(container: HTMLElement): { flatText: string; slices: TextNodeSlice[] } {
+  const slices: TextNodeSlice[] = []
+  let flatText = ''
+  let previousBlock: Element | null = null
+  const doc = container.ownerDocument || document
+  const walker = doc.createTreeWalker(container, NodeFilter.SHOW_TEXT)
+  let current = walker.nextNode()
+  while (current) {
+    const textNode = current as Text
+    const parent = textNode.parentElement
+    const value = textNode.nodeValue || ''
+    if (value && parent && !parent.closest(ANNOTATION_SKIP_SELECTOR)) {
+      const block = parent.closest(BLOCK_ANCESTOR_SELECTOR)
+      if (slices.length > 0 && block && previousBlock && block !== previousBlock && !flatText.endsWith('\n')) {
+        flatText += '\n'
+      }
+      const start = flatText.length
+      flatText += value
+      slices.push({ node: textNode, start, end: flatText.length })
+      previousBlock = block
+    }
+    current = walker.nextNode()
+  }
+  return { flatText, slices }
+}
+
+/**
+ * Post-render DOM annotation engine: wraps matched text node slices in `<mark>`
+ * without mutating Markdown or KaTeX source prior to parsing.
+ * Returns a cleanup callback that restores the exact original Text nodes so React
+ * reconciliation always sees its original DOM fibers intact.
+ */
+export function applyDomAnnotations(
+  container: HTMLElement,
+  options: DomAnnotationOptions
+): () => void {
+  const {
+    highlights,
+    bodyStart,
+    searchKeyword = '',
+    searchOffsets = [],
+    activeSearchOffset = null,
+    maxRanges = MAX_RANGES_PER_SECTION
+  } = options
+
+  const keyword = searchKeyword.trim()
+  if (highlights.length === 0 && !keyword) return () => {}
+
+  const { flatText, slices } = collectAnnotatableTextNodes(container)
+  if (!flatText || slices.length === 0) return () => {}
+
+  const highlightSpans: Array<{ start: number; end: number; record: NoteRecord }> = []
+  for (const record of highlights) {
+    if (highlightSpans.length >= maxRanges) break
+    const rawQuote = (record.quote || '').trim()
+    if (!rawQuote) continue
+    const relativeOffset = typeof record.offset === 'number' && Number.isFinite(record.offset)
+      ? Math.max(0, Math.floor(record.offset) - bodyStart)
+      : undefined
+    let start = findClosestOccurrence(flatText, rawQuote, relativeOffset)
+    let matchedLength = rawQuote.length
+    if (start < 0 && rawQuote.includes('\n')) {
+      const collapsed = rawQuote.replace(/\n+/g, '\n')
+      start = findClosestOccurrence(flatText, collapsed, relativeOffset)
+      matchedLength = collapsed.length
+    }
+    if (start < 0) continue
+    const end = start + matchedLength
+    if (highlightSpans.some(span => start < span.end && end > span.start)) continue
+    highlightSpans.push({ start, end, record })
+  }
+  highlightSpans.sort((a, b) => a.start - b.start)
+
+  const searchSpans: Array<IndexedRange & { offset: number; active: boolean }> = []
+  if (keyword) {
+    const rawRanges = findTermRanges(flatText, keyword, maxRanges)
+    let activeIndex = -1
+    if (activeSearchOffset !== null && rawRanges.length > 0) {
+      if (searchOffsets.length > 0) {
+        activeIndex = searchOffsets.findIndex(offset => offset === activeSearchOffset)
+      }
+      if (activeIndex < 0) {
+        const relativeTarget = activeSearchOffset - bodyStart
+        let bestDist = Number.POSITIVE_INFINITY
+        rawRanges.forEach((range, idx) => {
+          const dist = Math.abs(range.start - relativeTarget)
+          if (dist < bestDist) {
+            bestDist = dist
+            activeIndex = idx
+          }
+        })
+      }
+    }
+    rawRanges.forEach((range, idx) => {
+      const offset = searchOffsets[idx] ?? (bodyStart + range.start)
+      searchSpans.push({
+        start: range.start,
+        end: range.end,
+        offset,
+        active: activeSearchOffset !== null && (offset === activeSearchOffset || idx === activeIndex)
+      })
+    })
+  }
+
+  if (highlightSpans.length === 0 && searchSpans.length === 0) return () => {}
+
+  const restorers: DomRestorer[] = []
+  const doc = container.ownerDocument || document
+
+  for (const slice of slices) {
+    const overlappingHighlights = highlightSpans.filter(span => span.start < slice.end && span.end > slice.start)
+    const overlappingSearches = searchSpans.filter(span => span.start < slice.end && span.end > slice.start)
+    if (overlappingHighlights.length === 0 && overlappingSearches.length === 0) continue
+
+    const parent = slice.node.parentNode
+    if (!parent) continue
+
+    const boundaries = new Set<number>([slice.start, slice.end])
+    for (const span of overlappingHighlights) {
+      boundaries.add(Math.max(slice.start, span.start))
+      boundaries.add(Math.min(slice.end, span.end))
+    }
+    for (const span of overlappingSearches) {
+      boundaries.add(Math.max(slice.start, span.start))
+      boundaries.add(Math.min(slice.end, span.end))
+    }
+    const points = Array.from(boundaries).sort((a, b) => a - b)
+    const text = slice.node.nodeValue || ''
+    const insertedNodes: Node[] = []
+
+    for (let index = 0; index < points.length - 1; index += 1) {
+      const segStart = points[index]
+      const segEnd = points[index + 1]
+      if (segEnd <= segStart) continue
+      const piece = text.slice(segStart - slice.start, segEnd - slice.start)
+      if (!piece) continue
+
+      const activeHighlight = overlappingHighlights.find(span => span.start <= segStart && span.end >= segEnd)
+      const activeSearch = overlappingSearches.find(span => span.start <= segStart && span.end >= segEnd)
+
+      if (!activeHighlight && !activeSearch) {
+        insertedNodes.push(doc.createTextNode(piece))
+        continue
+      }
+
+      const mark = doc.createElement('mark')
+      mark.setAttribute('data-reader-annotation', 'true')
+      if (activeHighlight) {
+        const encodedId = encodeURIComponent(activeHighlight.record.id)
+        const color = isHighlightColor(activeHighlight.record.color)
+          ? activeHighlight.record.color
+          : DEFAULT_HIGHLIGHT_COLOR
+        mark.setAttribute('data-reader-highlight', encodedId)
+        mark.setAttribute('data-highlight-id', encodedId)
+        mark.setAttribute('data-reader-color', color)
+        mark.setAttribute('role', 'button')
+        mark.setAttribute('tabindex', '0')
+      }
+      if (activeSearch) {
+        mark.setAttribute('data-reader-search', String(activeSearch.offset))
+        if (activeSearch.active) {
+          mark.setAttribute('data-reader-search-active', 'true')
+        }
+      }
+      mark.textContent = piece
+      insertedNodes.push(mark)
+    }
+
+    if (insertedNodes.length === 0) continue
+    const fragment = doc.createDocumentFragment()
+    insertedNodes.forEach(node => fragment.appendChild(node))
+    parent.insertBefore(fragment, slice.node)
+    parent.removeChild(slice.node)
+    restorers.push({ parent, originalNode: slice.node, insertedNodes })
+  }
+
+  return () => {
+    for (let index = restorers.length - 1; index >= 0; index -= 1) {
+      const { parent, originalNode, insertedNodes } = restorers[index]
+      const anchor = insertedNodes.find(node => node.parentNode === parent)
+      if (!anchor) continue
+      parent.insertBefore(originalNode, anchor)
+      for (const node of insertedNodes) {
+        if (node.parentNode === parent) parent.removeChild(node)
+      }
+    }
+  }
+}

@@ -142,8 +142,10 @@ describe('Feynman Assistant context helpers', () => {
       .toBe('This reply will use only material related to 追风筝的人; the referenced attachment is unavailable')
   })
 
-  it('returns the active @ query at the cursor', () => {
+  it('returns the active @ query at the cursor including directly after CJK characters', () => {
     expect(getAssistantMentionQuery('比较一下 @追风', 8)).toEqual({ start: 5, query: '追风' })
+    expect(getAssistantMentionQuery('比较一下@追风', 7)).toEqual({ start: 4, query: '追风' })
+    expect(getAssistantMentionQuery('看看，@活着', 6)).toEqual({ start: 3, query: '活着' })
     expect(getAssistantMentionQuery('邮箱 a@b.com', 10)).toBeNull()
     expect(getAssistantMentionQuery('没有引用', 4)).toBeNull()
   })
@@ -226,10 +228,15 @@ describe('Feynman Assistant context helpers', () => {
     expect(recommendationContext).toContain('关于创伤与记忆的作品')
   })
 
-  it('builds a Feynman reminder from the actual learning history', () => {
+  it('builds a Feynman reminder from the actual learning history with localized phase labels', () => {
     const reminder = buildFeynmanNudge(books, 'zh')
     expect(reminder).toContain('追风筝的人')
     expect(reminder).toContain('费曼学习法')
+
+    const phaseOnlyBook = { ...books[0], noteRecords: [] }
+    const phaseReminder = buildFeynmanNudge([phaseOnlyBook], 'zh')
+    expect(phaseReminder).toContain('阶段分析：背景探索')
+    expect(phaseReminder).not.toContain('阶段分析：background')
   })
 
   it('keeps the draggable assistant launcher inside the viewport', () => {

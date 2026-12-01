@@ -25,7 +25,31 @@ const categoryIcons: Record<string, { name: AppIconName; tone: AppIconTone }> = 
   expert: { name: 'graduation', tone: 'violet' }
 }
 
-const getPersonaIcon = (persona: PersonaType) => categoryIcons[persona.category]
+const PERSONA_ICON_MAP: Record<string, { name: AppIconName; tone: AppIconTone }> = {
+  elementary: { name: 'sprout', tone: 'green' },
+  user: { name: 'bookOpen', tone: 'green' },
+  college: { name: 'graduation', tone: 'blue' },
+  professional: { name: 'briefcase', tone: 'blue' },
+  entrepreneur: { name: 'rocket', tone: 'blue' },
+  scientist: { name: 'microscope', tone: 'amber' },
+  competitor: { name: 'scale', tone: 'amber' },
+  nitpicker: { name: 'scan', tone: 'amber' },
+  teacher: { name: 'landmark', tone: 'violet' },
+  investor: { name: 'building', tone: 'violet' }
+}
+
+export function getPersonaIconById(
+  personaId: string,
+  category?: PersonaType['category']
+): { name: AppIconName; tone: AppIconTone } {
+  if (PERSONA_ICON_MAP[personaId]) return PERSONA_ICON_MAP[personaId]
+  if (category && categoryIcons[category]) return categoryIcons[category]
+  const matched = PERSONA_TYPES.find(item => item.id === personaId)
+  if (matched && categoryIcons[matched.category]) return categoryIcons[matched.category]
+  return { name: 'user', tone: 'blue' }
+}
+
+const getPersonaIcon = (persona: PersonaType) => getPersonaIconById(persona.id, persona.category)
 
 export default function PersonaSelector({
   lang,
@@ -147,6 +171,7 @@ export default function PersonaSelector({
             { key: 'challenging', label: { zh: '挑战', en: 'Challenge' } }
           ] as const).map(({ key, label }) => (
             <button
+              type="button"
               key={key}
               onClick={() => {
                 setPreference(key)
@@ -177,6 +202,7 @@ export default function PersonaSelector({
 
         <div className="flex items-center justify-between">
           <button
+            type="button"
             onClick={() => setShowCustom(!showCustom)}
             className="text-sm text-[var(--accent)] hover:underline"
           >
@@ -188,8 +214,9 @@ export default function PersonaSelector({
 
           {selection.length > 0 && (
             <button
+              type="button"
               onClick={handleClearAll}
-              className="text-sm text-red-400 hover:text-red-300"
+              className="text-sm text-[var(--status-danger-fg)] hover:underline"
             >
               {lang === 'zh' ? '清除选择' : 'Clear all'}
             </button>
@@ -222,9 +249,11 @@ export default function PersonaSelector({
                   const isSelected = selection.includes(persona.id)
                   return (
                     <button
+                      type="button"
                       key={persona.id}
                       onClick={() => handleToggle(persona.id)}
                       disabled={!isSelected && selection.length >= maxSelect}
+                      aria-pressed={isSelected}
                       className={`p-3 rounded-lg border-2 transition-all text-left ${
                         isSelected
                           ? 'border-[var(--accent)] bg-[var(--accent)]/10'
@@ -250,6 +279,7 @@ export default function PersonaSelector({
 
           <div className="mt-4 flex gap-2">
             <button
+              type="button"
               onClick={handleUseRecommended}
               className="btn-secondary flex-1"
             >
@@ -268,6 +298,7 @@ export default function PersonaSelector({
               {lang === 'zh' ? '已选择' : 'Selected'}
             </h4>
             <button
+              type="button"
               onClick={() => setShowCustom(true)}
               className="text-xs text-[var(--accent)] hover:underline"
             >

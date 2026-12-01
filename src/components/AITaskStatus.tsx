@@ -7,6 +7,7 @@ import { aiRequestManager } from '@/lib/aiRequestManager'
 
 function taskLabel(task: string, lang: Language): string {
   const labels: Array<[string, string, string]> = [
+    ['assistant-chat', '费曼小助手回复中', 'Feynman Assistant replying'],
     ['phase-regenerate', '重新生成阶段内容', 'Regenerating phase'],
     ['phase-question', '回答阶段问题', 'Answering phase question'],
     ['phase-', '生成阶段分析', 'Generating phase analysis'],
@@ -56,7 +57,7 @@ export default function AITaskStatus({ lang }: { lang: Language }) {
           type="button"
           onClick={() => aiRequestManager.cancelActive()}
           disabled={state.cancelling}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-red-500/40 text-red-500 hover:bg-red-500/10 disabled:opacity-50"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--status-danger-border,rgba(220,38,38,0.4))] text-[var(--status-danger-fg,#dc2626)] hover:bg-[var(--status-danger-bg,rgba(220,38,38,0.1))] disabled:opacity-50"
           aria-label={lang === 'zh' ? '取消当前 AI 任务' : 'Cancel current AI task'}
           data-tip={lang === 'zh' ? '取消当前 AI 任务' : 'Cancel current AI task'}
         >

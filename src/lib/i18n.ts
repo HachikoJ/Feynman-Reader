@@ -15,7 +15,7 @@ export const translations = {
     },
     settings: {
       title: '设置',
-      apiKey: 'DeepSeek API Key',
+      apiKey: 'TokenDance API Key',
       apiKeyPlaceholder: 'sk-...',
       apiKeyHelp: '加密保存在服务器，仅通过登录会话调用，不会写入浏览器本地存储',
       getApiKey: '获取 API Key',
@@ -23,7 +23,6 @@ export const translations = {
       theme: '主题',
       themeLight: '浅色',
       themeDark: '深色',
-      themeCyber: '科技蓝',
       save: '保存设置',
       saved: '已保存'
     },
@@ -178,7 +177,7 @@ export const translations = {
     },
     settings: {
       title: 'Settings',
-      apiKey: 'DeepSeek API Key',
+      apiKey: 'TokenDance API Key',
       apiKeyPlaceholder: 'sk-...',
       apiKeyHelp: 'Encrypted on the server and used through your signed-in session; it is not stored in this browser.',
       getApiKey: 'Get API Key',
@@ -186,7 +185,6 @@ export const translations = {
       theme: 'Theme',
       themeLight: 'Light',
       themeDark: 'Dark',
-      themeCyber: 'Cyber Blue',
       save: 'Save Settings',
       saved: 'Saved'
     },

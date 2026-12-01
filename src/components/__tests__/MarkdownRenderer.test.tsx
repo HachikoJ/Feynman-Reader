@@ -31,7 +31,7 @@ describe('MarkdownRenderer', () => {
     expect(screen.getByText('补充')).toHaveClass('font-semibold')
     expect(screen.getByText('提醒')).toHaveClass('italic')
     expect(screen.getByText('删除')).toHaveClass('line-through')
-    expect(screen.getByText('重点')).toHaveAttribute('class', expect.stringContaining('bg-amber'))
+    expect(screen.getByText('重点')).toHaveAttribute('class', expect.stringContaining('bg-[var(--mark-bg)]'))
     expect(screen.getByText('第一条')).toBeInTheDocument()
     expect(screen.getByText('第二条')).toBeInTheDocument()
     expect(screen.getByText('第一步').closest('ol')).toBeInTheDocument()
@@ -193,7 +193,7 @@ describe('MarkdownRenderer', () => {
     expect(screen.getByRole('columnheader', { name: '说明' })).toHaveStyle({ textAlign: 'center' })
     expect(screen.getByRole('columnheader', { name: '数值' })).toHaveStyle({ textAlign: 'right' })
     expect(screen.getByText('复利')).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: /复制代码/ })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: '复制代码' })).toHaveLength(1)
     expect(screen.getByText('js')).toBeInTheDocument()
   })
 
@@ -217,15 +217,15 @@ describe('MarkdownRenderer', () => {
     expect(container.textContent).not.toContain('> 第二层引用')
   })
 
-  it('copies the exact inline code or code block value', async () => {
+  it('renders clean inline code without a copy button and copies fenced code blocks', async () => {
     const writeText = jest.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     render(<MarkdownRenderer content={'Use `npm run build`.\n\n```\nline one\nline two\n```'} />)
 
-    const copyButtons = screen.getAllByRole('button', { name: /复制代码/ })
+    expect(screen.getByText('npm run build').tagName).toBe('CODE')
+    const copyButtons = screen.getAllByRole('button', { name: '复制代码' })
+    expect(copyButtons).toHaveLength(1)
     fireEvent.click(copyButtons[0])
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith('npm run build'))
-    fireEvent.click(copyButtons[1])
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('line one\nline two'))
   })
 
@@ -261,18 +261,25 @@ describe('MarkdownRenderer', () => {
     expect(screen.getByText('危险')).not.toHaveAttribute('href')
   })
 
-  it('renders Mermaid through React state and can unmount after rendering', async () => {
+  it('renders Mermaid through React state with localized labels and dark theme variables', async () => {
+    const mermaidModule = (await import('mermaid')).default
+    document.documentElement.dataset.theme = 'dark'
     renderMermaid.mockResolvedValue({ svg: '<svg viewBox="0 0 100 40"><text>流程图</text></svg>' })
     const writeText = jest.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
-    const view = render(<MarkdownRenderer content={'~~~mmd\ngraph TD\n  A-->B\n~~~'} />)
+    const view = render(<MarkdownRenderer content={'~~~mmd\ngraph TD\n  A-->B\n~~~'} lang="zh" />)
 
-    expect(screen.getByRole('figure', { name: 'Mermaid 图表 / Mermaid diagram' })).toBeInTheDocument()
+    expect(screen.getByRole('figure', { name: 'Mermaid 图表' })).toBeInTheDocument()
     await waitFor(() => expect(screen.getByText('流程图')).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: '复制 Mermaid 源码 / Copy Mermaid source' }))
+    expect(mermaidModule.initialize).toHaveBeenCalledWith(expect.objectContaining({
+      theme: 'base',
+      themeVariables: expect.objectContaining({ darkMode: true })
+    }))
+    fireEvent.click(screen.getByRole('button', { name: '复制 Mermaid 源码' }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('graph TD\n  A-->B'))
-    expect(screen.getByRole('button', { name: '已复制 Mermaid 源码 / Mermaid source copied' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '已复制 Mermaid 源码' })).toBeInTheDocument()
     expect(() => view.unmount()).not.toThrow()
+    delete document.documentElement.dataset.theme
   })
 
   it('falls back to Mermaid source after a rendering error', async () => {

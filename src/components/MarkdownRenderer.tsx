@@ -1,14 +1,13 @@
 'use client'
 
 import { Check, Copy, Download } from 'lucide-react'
-import { Fragment, useState, type CSSProperties } from 'react'
+import { Fragment, useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Language } from '@/lib/i18n'
 import type { AssistantSource } from '@/lib/assistantSources'
 import { getSafeImageSrc, getSafeLinkHref } from '@/lib/safeUrl'
 import { downloadMarkdownAsWord, downloadTableAsExcel } from '@/lib/markdownExport'
 import { findMathExpressions } from '@/lib/mathRendering'
 import { parseMarkdownHeading } from '@/lib/markdownSyntax'
-import AppIcon from './AppIcon'
 import HtmlFragment from './HtmlFragment'
 import MathFormula from './MathFormula'
 import MermaidDiagram from './MermaidDiagram'
@@ -24,7 +23,7 @@ interface Props {
   /**
    * 正文在全书中的起始字符偏移。传入时每个标题会带上 `data-reader-offset`，
    * 目录、书签等全书级定位可以据此滚动到标题本身，而不是只跳到所在分节顶部。
-  */
+   */
   headingOffsetBase?: number
   /**
    * 由 `scanMarkdownHeadings` 预先扫描出的标题全书偏移，按正文标题出现顺序消费。
@@ -33,36 +32,50 @@ interface Props {
   headingOffsets?: number[]
 }
 
-function CopyCodeButton({ value, inline = false }: { value: string; inline?: boolean }) {
+function CopyCodeButton({ value, lang }: { value: string; lang: Language }) {
   const [copied, setCopied] = useState(false)
   const [failed, setFailed] = useState(false)
+  const timerRef = useRef<number | null>(null)
+  const zh = lang === 'zh'
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+  }, [])
 
   const copy = async () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
     try {
       await navigator.clipboard.writeText(value)
       setFailed(false)
       setCopied(true)
-      window.setTimeout(() => setCopied(false), 1600)
+      timerRef.current = window.setTimeout(() => setCopied(false), 1600)
     } catch {
       setFailed(true)
-      window.setTimeout(() => setFailed(false), 1800)
+      timerRef.current = window.setTimeout(() => setFailed(false), 1800)
     }
   }
 
-  const label = failed ? '复制失败 / Copy failed' : copied ? '已复制 / Copied' : '复制代码 / Copy code'
+  const label = failed
+    ? (zh ? '复制失败' : 'Copy failed')
+    : copied
+      ? (zh ? '已复制' : 'Copied')
+      : (zh ? '复制代码' : 'Copy code')
+  const visibleText = failed
+    ? (zh ? '失败' : 'Failed')
+    : copied
+      ? (zh ? '已复制' : 'Copied')
+      : (zh ? '复制' : 'Copy')
 
   return (
     <button
       type="button"
       onClick={() => void copy()}
-      className={inline
-        ? 'markdown-inline-code-copy'
-        : 'markdown-code-copy'}
+      className="markdown-code-copy"
       aria-label={label}
       data-tip={label}
     >
-      {copied ? <Check size={inline ? 11 : 14} aria-hidden="true" /> : <Copy size={inline ? 11 : 14} aria-hidden="true" />}
-      {!inline && (failed ? '失败 / Failed' : copied ? '已复制 / Copied' : '复制 / Copy')}
+      {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+      <span>{visibleText}</span>
     </button>
   )
 }
@@ -106,8 +119,8 @@ const HEADING_TAGS = ['h2', 'h3', 'h4', 'h5', 'h6', 'h6'] as const
 const HEADING_CLASSES = [
   'mt-6 mb-3 text-2xl font-bold leading-tight text-[var(--text-primary)]',
   'mt-6 mb-3 border-l-2 border-[var(--accent)] pl-3 text-xl font-bold leading-tight text-[var(--text-primary)]',
-  'mt-5 mb-2 flex items-center gap-2 text-lg font-semibold leading-snug text-[var(--text-primary)]',
-  'mt-4 mb-2 flex items-center gap-2 text-base font-semibold leading-snug text-[var(--text-primary)]',
+  'mt-5 mb-2 text-lg font-semibold leading-snug text-[var(--text-primary)]',
+  'mt-4 mb-2 text-base font-semibold leading-snug text-[var(--text-primary)]',
   'mt-3.5 mb-1.5 text-sm font-semibold leading-snug text-[var(--text-primary)]',
   'mt-3 mb-1 text-[13px] font-semibold leading-snug text-[var(--text-secondary)]'
 ]
@@ -135,6 +148,8 @@ function nextNonEmptyLineIsList(lines: string[], from: number): boolean {
 }
 
 export default function MarkdownRenderer({ content, className = '', showWordDownload = false, onQuoteSelected, selectionSource, lang = 'zh', headingOffsetBase, headingOffsets }: Props) {
+  const zh = lang === 'zh'
+
   const parseMarkdown = (text: string): JSX.Element[] => {
     const lines = text.split('\n')
     const elements: JSX.Element[] = []
@@ -149,11 +164,13 @@ export default function MarkdownRenderer({ content, className = '', showWordDown
       const headers = Array.from({ length: columnCount }, (_, index) => header[index] || '')
       const alignments = Array.from({ length: columnCount }, (_, index) => tableAlignment(divider[index] || ''))
       const rows = body.map(row => Array.from({ length: columnCount }, (_, index) => row[index] || ''))
+      const tableRegionLabel = zh ? 'Markdown 表格' : 'Markdown table'
+      const excelLabel = zh ? '下载 Excel' : 'Download Excel'
       elements.push(
-        <div key={`table-${elements.length}`} className="markdown-table-wrap" role="region" aria-label="Markdown 表格 / Markdown table" tabIndex={0}>
+        <div key={`table-${elements.length}`} className="markdown-table-wrap" role="region" aria-label={tableRegionLabel} tabIndex={0}>
           <div className="markdown-table-toolbar">
-            <span>表格 / Table</span>
-            <button type="button" className="markdown-table-download" onClick={() => void downloadTableAsExcel({ headers, rows }, 'feynman-table.xlsx')} aria-label="下载 Excel / Download Excel" data-tip="下载 Excel / Download Excel">
+            <span>{zh ? '表格' : 'Table'}</span>
+            <button type="button" className="markdown-table-download" onClick={() => void downloadTableAsExcel({ headers, rows }, 'feynman-table.xlsx')} aria-label={excelLabel} data-tip={excelLabel}>
               <Download size={13} aria-hidden="true" />
               <span>Excel</span>
             </button>
@@ -183,7 +200,6 @@ export default function MarkdownRenderer({ content, className = '', showWordDown
         const renderListGroup = (nodes: ListNode[], key: string): JSX.Element => {
           const type = nodes[0]?.item.type === 'ordered' ? 'ol' : 'ul'
           const ListTag = type === 'ol' ? 'ol' : 'ul'
-          // 有序列表记录显式起始序号：编号样式用 CSS 计数器绘制，起始值通过自定义属性传给样式表。
           const orderedStart = nodes[0]?.item.start
           const listProps = (type === 'ol'
             ? {
@@ -191,17 +207,30 @@ export default function MarkdownRenderer({ content, className = '', showWordDown
                 style: { '--list-start': String(Math.max(0, (orderedStart ?? 1) - 1)) } as CSSProperties
               }
             : {}) as JSX.IntrinsicElements['ol']
-          return <ListTag key={key} {...listProps} className={type === 'ol' ? 'my-2 list-decimal space-y-2 pl-6 marker:font-semibold marker:text-[var(--accent)]' : 'my-2 list-disc space-y-2 pl-6 marker:text-[var(--accent)]'}>
-            {nodes.map((node, index) => (
-              <li key={`${key}-${index}`} className="min-w-0 text-[var(--text-secondary)] leading-relaxed">
-                <span className={node.item.checked !== undefined ? 'inline-flex min-w-0 items-start gap-2' : 'min-w-0'}>
-                  {node.item.checked !== undefined && <span className="mt-1.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border border-[var(--accent)] text-[11px] leading-none text-[var(--accent)]" aria-label={node.item.checked ? '已完成' : '未完成'}>{node.item.checked ? '✓' : ''}</span>}
-                  <span className="min-w-0">{node.item.content.split('\n').map((part, partIndex) => <span key={partIndex}>{partIndex > 0 && <br />}{parseInline(part)}</span>)}</span>
-                </span>
-                {node.children.length > 0 && renderNodes(node.children, `${key}-${index}-nested`)}
-              </li>
-            ))}
-          </ListTag>
+          return (
+            <ListTag
+              key={key}
+              {...listProps}
+              className={type === 'ol' ? 'my-2 list-decimal space-y-2 pl-6 tabular-nums marker:font-semibold marker:text-[var(--accent)]' : 'my-2 list-disc space-y-2 pl-6 marker:text-[var(--accent)]'}
+            >
+              {nodes.map((node, index) => (
+                <li key={`${key}-${index}`} className="min-w-0 text-[var(--text-primary)] leading-relaxed">
+                  <span className={node.item.checked !== undefined ? 'inline-flex min-w-0 items-start gap-2' : 'min-w-0'}>
+                    {node.item.checked !== undefined && (
+                      <span
+                        className="mt-1.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border border-[var(--accent)] text-[11px] leading-none text-[var(--accent)]"
+                        aria-label={node.item.checked ? (zh ? '已完成' : 'Completed') : (zh ? '未完成' : 'Incomplete')}
+                      >
+                        {node.item.checked ? '✓' : ''}
+                      </span>
+                    )}
+                    <span className="min-w-0">{node.item.content.split('\n').map((part, partIndex) => <span key={partIndex}>{partIndex > 0 && <br />}{parseInline(part)}</span>)}</span>
+                  </span>
+                  {node.children.length > 0 && renderNodes(node.children, `${key}-${index}-nested`)}
+                </li>
+              ))}
+            </ListTag>
+          )
         }
 
         // 同一层里有序与无序项混排时按类型分组，避免后一种类型的条目被渲染成前一种。
@@ -290,11 +319,14 @@ export default function MarkdownRenderer({ content, className = '', showWordDown
       if (codeBlock) {
         const codeLanguage = codeBlock.lang.toLowerCase().split(/\s+/)[0]
         if (codeLanguage === 'mermaid' || codeLanguage === 'mmd') {
-          elements.push(<MermaidDiagram key={`mermaid-${elements.length}`} source={codeBlock.lines.join('\n')} />)
+          elements.push(<MermaidDiagram key={`mermaid-${elements.length}`} source={codeBlock.lines.join('\n')} lang={lang} />)
         } else {
           elements.push(
             <div key={`code-${elements.length}`} className="markdown-code-wrap">
-              <div className="markdown-code-toolbar"><span>{codeBlock.lang || 'text'}</span><CopyCodeButton value={codeBlock.lines.join('\n')} /></div>
+              <div className="markdown-code-toolbar">
+                <span>{codeBlock.lang || 'text'}</span>
+                <CopyCodeButton value={codeBlock.lines.join('\n')} lang={lang} />
+              </div>
               <pre><code>{codeBlock.lines.join('\n')}</code></pre>
             </div>
           )
@@ -313,7 +345,7 @@ export default function MarkdownRenderer({ content, className = '', showWordDown
         let offset = 0
         math.forEach((expression, index) => {
           if (expression.start > offset) result.push(...parseInline(text.slice(offset, expression.start)))
-          result.push(<MathFormula key={`math-${index}-${expression.start}`} latex={expression.latex} display={false} />)
+          result.push(<MathFormula key={`math-${index}-${expression.start}`} latex={expression.latex} display={false} lang={lang} />)
           offset = expression.end
         })
         if (offset < text.length) result.push(...parseInline(text.slice(offset)))
@@ -326,7 +358,7 @@ export default function MarkdownRenderer({ content, className = '', showWordDown
       const htmlMatch = htmlPattern.exec(text)
       if (htmlMatch) {
         if (htmlMatch.index > 0) result.push(...parseInline(text.slice(0, htmlMatch.index)))
-        result.push(<HtmlFragment key={`html-${inlineKeySeed++}`} html={htmlMatch[0]} />)
+        result.push(<HtmlFragment key={`html-${inlineKeySeed++}`} html={htmlMatch[0]} lang={lang} />)
         if (htmlMatch.index + htmlMatch[0].length < text.length) result.push(...parseInline(text.slice(htmlMatch.index + htmlMatch[0].length)))
         return result
       }
@@ -347,17 +379,20 @@ export default function MarkdownRenderer({ content, className = '', showWordDown
         if (start > offset) result.push(text.slice(offset, start))
 
         if (match[1]) {
-          result.push(<mark key={`m-${keyIndex++}`} className="rounded bg-amber-200/80 px-1 text-amber-950 dark:bg-amber-300/25 dark:text-amber-100">{match[1]}</mark>)
+          result.push(
+            <mark key={`m-${keyIndex++}`} className="rounded bg-[var(--mark-bg)] px-1 text-[var(--mark-fg)]">
+              {match[1]}
+            </mark>
+          )
         } else if (match[2] || match[3]) {
           result.push(<strong key={`b-${keyIndex++}`} className="font-semibold text-[var(--text-primary)]">{match[2] || match[3]}</strong>)
         } else if (match[4]) {
           result.push(<del key={`d-${keyIndex++}`} className="text-[var(--text-secondary)] line-through">{match[4]}</del>)
         } else if (match[5]) {
           result.push(
-            <span key={`c-${keyIndex++}`} className="markdown-inline-code">
-              <code>{match[5]}</code>
-              <CopyCodeButton value={match[5]} inline />
-            </span>
+            <code key={`c-${keyIndex++}`} className="markdown-inline-code">
+              {match[5]}
+            </code>
           )
         } else if (match[8] && match[9]) {
           const safeHref = getSafeLinkHref(match[9])
@@ -367,7 +402,7 @@ export default function MarkdownRenderer({ content, className = '', showWordDown
             </a>
           ) : <span key={`a-${keyIndex++}`}>{match[8]}</span>)
         } else if (match[10] || match[11]) {
-          result.push(<em key={`e-${keyIndex++}`} className="italic text-[var(--accent)]">{match[10] || match[11]}</em>)
+          result.push(<em key={`e-${keyIndex++}`} className="italic">{match[10] || match[11]}</em>)
         } else if (match[6] !== undefined) {
           // 图片：仅有内嵌 data: 图片与站内路径直接渲染，其余远程图片降级为链接，避免加载外部资源。
           const alt = match[6].trim()
@@ -413,7 +448,6 @@ export default function MarkdownRenderer({ content, className = '', showWordDown
     const renderHeading = (level: number, title: string, keySeed: number, lineIndex: number): JSX.Element => {
       const index = Math.min(6, Math.max(1, level)) - 1
       const HeadingTag = HEADING_TAGS[index]
-      const icon = level === 3 ? 'sparkles' : level === 4 ? 'chevronRight' : null
       const suppliedOffset = headingOffsets?.[headingOrdinal]
       const fallbackOffset = typeof lineStartOffsets[lineIndex] === 'number' && typeof headingOffsetBase === 'number'
         ? headingOffsetBase + lineStartOffsets[lineIndex]
@@ -430,7 +464,6 @@ export default function MarkdownRenderer({ content, className = '', showWordDown
             ? { 'data-reader-offset': String(offset) }
             : {})}
         >
-          {icon && <AppIcon name={icon} tone="accent" size={16} />}
           {parseInline(title)}
         </HeadingTag>
       )
@@ -486,7 +519,7 @@ export default function MarkdownRenderer({ content, className = '', showWordDown
           }
           if (i < lines.length) parts.push(lines[i].trim().slice(0, -closing.length))
         }
-        elements.push(<MathFormula key={`math-block-${elements.length}`} latex={parts.join('\n').trim()} display />)
+        elements.push(<MathFormula key={`math-block-${elements.length}`} latex={parts.join('\n').trim()} display lang={lang} />)
         continue
       }
 
@@ -506,7 +539,7 @@ export default function MarkdownRenderer({ content, className = '', showWordDown
           }
           if (i < lines.length) htmlLines.push(lines[i])
         }
-        elements.push(<HtmlFragment key={`html-block-${elements.length}`} html={htmlLines.join('\n')} block />)
+        elements.push(<HtmlFragment key={`html-block-${elements.length}`} html={htmlLines.join('\n')} block lang={lang} />)
         continue
       }
 
@@ -598,7 +631,7 @@ export default function MarkdownRenderer({ content, className = '', showWordDown
       // 普通段落
       flushList()
       elements.push(
-        <p key={`p-${elements.length}`} className="text-[var(--text-secondary)] leading-relaxed my-2">
+        <p key={`p-${elements.length}`} className="text-[var(--text-primary)] leading-relaxed my-2">
           {parseInline(line)}
         </p>
       )
@@ -611,13 +644,14 @@ export default function MarkdownRenderer({ content, className = '', showWordDown
     return elements
   }
 
+  const wordLabel = zh ? '下载 Word' : 'Download Word'
   const renderedContent = (
     <>
       {showWordDownload && (
         <div className="markdown-export-toolbar">
-          <button type="button" className="markdown-word-download" onClick={() => void downloadMarkdownAsWord(content, 'feynman-ai-reply.docx')} aria-label="下载 Word / Download Word" data-tip="下载 Word / Download Word">
+          <button type="button" className="markdown-word-download" onClick={() => void downloadMarkdownAsWord(content, 'feynman-ai-reply.docx')} aria-label={wordLabel} data-tip={wordLabel}>
             <Download size={14} aria-hidden="true" />
-            <span>下载 Word / Word</span>
+            <span>{wordLabel}</span>
           </button>
         </div>
       )}
@@ -635,8 +669,8 @@ export default function MarkdownRenderer({ content, className = '', showWordDown
       lang={lang}
       source={selectionSource}
       onSaveSelection={onQuoteSelected}
-      saveLabel={lang === 'zh' ? '加入金句' : 'Save quote'}
-      savedLabel={lang === 'zh' ? '已加入' : 'Saved'}
+      saveLabel={zh ? '加入金句' : 'Save quote'}
+      savedLabel={zh ? '已加入' : 'Saved'}
       maxLength={2_000}
     >
       {renderedContent}

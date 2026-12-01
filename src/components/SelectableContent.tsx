@@ -82,24 +82,30 @@ export default function SelectableContent({
     const rect = current.getRangeAt(0).getBoundingClientRect()
     if (!rect.width && !rect.height) return
     const menuWidth = onSaveSelection ? 304 : 210
+    const minTop = 72
     const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - menuWidth - 8))
     const below = rect.bottom + 8
-    const top = below + 48 <= window.innerHeight ? below : Math.max(8, rect.top - 48)
+    const top = below + 48 <= window.innerHeight ? Math.max(minTop, below) : Math.max(minTop, rect.top - 48)
     setSaveState('idle')
     setCopyState('idle')
     setSelection({ text: text.slice(0, Math.max(2, maxLength)), top, left })
   }
 
   useEffect(() => {
-    const close = (event: MouseEvent) => {
+    const close = (event: PointerEvent) => {
       if (rootRef.current?.contains(event.target as Node)) return
       setSelection(null)
     }
+    const closeOnKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSelection(null)
+    }
     const closeOnScroll = () => setSelection(null)
-    document.addEventListener('mousedown', close)
+    document.addEventListener('pointerdown', close)
+    window.addEventListener('keydown', closeOnKeyDown)
     window.addEventListener('scroll', closeOnScroll, { passive: true })
     return () => {
-      document.removeEventListener('mousedown', close)
+      document.removeEventListener('pointerdown', close)
+      window.removeEventListener('keydown', closeOnKeyDown)
       window.removeEventListener('scroll', closeOnScroll)
     }
   }, [])
@@ -169,7 +175,7 @@ export default function SelectableContent({
             <button
               type="button"
               onClick={askAssistant}
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-medium text-[var(--mac-on-accent,#fff)] transition-opacity hover:opacity-90"
               aria-label={zh ? '向费曼小助手提问' : 'Ask Feynman Assistant'}
             >
               <AppIcon name="sparkles" size={14} />

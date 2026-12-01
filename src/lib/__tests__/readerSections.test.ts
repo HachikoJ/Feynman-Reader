@@ -200,6 +200,11 @@ describe('extractSectionBody', () => {
     expect(extractSectionBody(content, { ...section, end: content.length })).toBe('虚构故事让智人得以大规模协作。')
   })
 
+  it('removes a duplicated Markdown heading line with leading hashes', () => {
+    const content = '## 第一章 认知革命\n\n虚构故事让智人得以大规模协作。'
+    expect(extractSectionBody(content, { ...section, end: content.length })).toBe('虚构故事让智人得以大规模协作。')
+  })
+
   it('keeps the body untouched when the heading is not repeated', () => {
     const content = '虚构故事让智人得以大规模协作。'
     expect(extractSectionBody(content, { ...section, end: content.length })).toBe(content)

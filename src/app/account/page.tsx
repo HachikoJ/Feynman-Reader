@@ -56,6 +56,7 @@ import {
   type RecycleBinItem,
   type UserDataSummary,
 } from "@/lib/accountClient";
+import { showAppConfirm } from "@/lib/appDialog";
 import {
   clearMigratedLocalData,
   dismissLocalMigrationNotice,
@@ -388,10 +389,10 @@ const assistantMemoryCategoryLabels: Record<string, string> = {
   workflow: "工作流",
 };
 const activityHeatmapColors = [
-  "bg-[#9be9a8]",
-  "bg-[#40c463]",
-  "bg-[#30a14e]",
-  "bg-[#216e39]",
+  "bg-[#9be9a8] dark:bg-[#0e4429]",
+  "bg-[#40c463] dark:bg-[#006d32]",
+  "bg-[#30a14e] dark:bg-[#26a641]",
+  "bg-[#216e39] dark:bg-[#39d353]",
 ];
 
 function ActivityCalendar({
@@ -585,7 +586,7 @@ function Panel({
           </span>
         )}
       </div>
-      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pr-1 sm:pr-2">
+      <div className="min-h-0 flex-1 overflow-x-hidden pr-1 sm:pr-2">
         {children}
       </div>
     </div>
@@ -643,6 +644,7 @@ export default function AccountPage() {
   const [profileUsername, setProfileUsername] = useState("");
   const [profileName, setProfileName] = useState("");
   const [profileAvatar, setProfileAvatar] = useState("");
+  const [savingAvatar, setSavingAvatar] = useState(false);
   const [showNameEditor, setShowNameEditor] = useState(false);
   const [showPasswordEditor, setShowPasswordEditor] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
@@ -893,10 +895,49 @@ export default function AccountPage() {
       setMessage("账号资料已更新。");
     });
   };
+  const persistAvatar = async (nextAvatarUrl: string, successToast: string) => {
+    if (localPreview) {
+      setProfileAvatar(nextAvatarUrl);
+      setMessage(nextAvatarUrl ? "本地预览头像已更新。" : "本地预览已恢复默认头像。");
+      return;
+    }
+    const previousAvatar = user?.avatarUrl || "";
+    setProfileAvatar(nextAvatarUrl);
+    setSavingAvatar(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const response = await fetch("/api/auth/profile/", {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(user?.hasPassword ? { username: profileUsername || user.username } : {}),
+          displayName: profileName || user?.displayName || "",
+          avatarUrl: nextAvatarUrl,
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        user?: AccountUser;
+      };
+      if (!response.ok || !data.user)
+        throw new Error(data.error || "头像保存失败，请稍后重试。");
+      setUser(data.user);
+      setProfileAvatar(data.user.avatarUrl || "");
+      setMessage(successToast);
+    } catch (reason) {
+      setProfileAvatar(previousAvatar);
+      setError(reason instanceof Error ? reason.message : "头像保存失败，请稍后重试。");
+    } finally {
+      setSavingAvatar(false);
+    }
+  };
+
   const handleAvatarUpload = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file) return;
+    if (!file || savingAvatar) return;
     if (
       !["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
       file.size > 1_000_000
@@ -904,9 +945,13 @@ export default function AccountPage() {
       setError("头像请使用 PNG、JPG 或 WebP 图片，大小不超过 1 MB。");
       return;
     }
+    setError(null);
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result !== "string") return;
+      if (typeof reader.result !== "string") {
+        setError("头像文件读取失败，请重试。");
+        return;
+      }
       const image = new Image();
       image.onload = () => {
         const size = 128;
@@ -927,11 +972,12 @@ export default function AccountPage() {
           setError("头像缩略图过大，请选择更简单的图片。");
           return;
         }
-        setProfileAvatar(thumbnail);
+        void persistAvatar(thumbnail, "头像已上传并保存。");
       };
       image.onerror = () => setError("头像图片无法读取，请重试。");
       image.src = reader.result;
     };
+    reader.onerror = () => setError("头像文件读取失败，请重新选择图片。");
     reader.readAsDataURL(file);
   };
   const handleChangePassword = async () => {
@@ -1023,12 +1069,17 @@ export default function AccountPage() {
       setMessage("本地预览模式不会修改账号回收站。");
       return;
     }
-    if (
-      busy ||
-      (action === "delete" &&
-        !window.confirm(`永久删除《${item.name}》？此操作不可恢复。`))
-    )
-      return;
+    if (busy) return;
+    if (action === "delete") {
+      const confirmed = await showAppConfirm({
+        title: "永久删除书籍",
+        message: `永久删除《${item.name}》？此操作不可恢复。`,
+        confirmText: "永久删除",
+        cancelText: "取消",
+        tone: "danger",
+      });
+      if (!confirmed) return;
+    }
     await runBusy(async () => {
       const response = await fetch("/api/account/recycle-bin/", {
         method: "PATCH",
@@ -1041,7 +1092,16 @@ export default function AccountPage() {
       };
       if (!response.ok) throw new Error(data.error || "回收站操作失败。");
       await loadRecycleBin();
-      setCloudData(await getUserDataSummary());
+      if (action === "restore") {
+        const [summary, refreshedBooks] = await Promise.all([
+          getUserDataSummary(),
+          getCloudBookSummaries(),
+        ]);
+        setCloudData(summary);
+        setCloudBooks(refreshedBooks as CloudBook[]);
+      } else {
+        setCloudData(await getUserDataSummary());
+      }
       setMessage(
         action === "restore"
           ? `《${item.name}》已恢复到个人书架。`
@@ -1054,7 +1114,15 @@ export default function AccountPage() {
       setMessage("系统金句不可删除。");
       return;
     }
-    if (busy || !window.confirm("删除这条金句？")) return;
+    if (busy) return;
+    const confirmed = await showAppConfirm({
+      title: "删除金句",
+      message: "确定删除这条金句吗？",
+      confirmText: "删除",
+      cancelText: "取消",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     await runBusy(async () => {
       const nextQuotes = quotes.filter((_, quoteIndex) => quoteIndex !== index);
       await persistQuotes(
@@ -1144,7 +1212,15 @@ export default function AccountPage() {
       setMessage("本地预览模式不会修改账号中的会话。");
       return;
     }
-    if (busy || !window.confirm(`删除会话“${session.title}”？`)) return;
+    if (busy) return;
+    const confirmed = await showAppConfirm({
+      title: "删除助手会话",
+      message: `确定删除会话“${session.title}”吗？`,
+      confirmText: "删除",
+      cancelText: "取消",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     await runBusy(async () => {
       await deleteAssistantSession(session.sessionId);
       setAssistantSessions((current) =>
@@ -1158,7 +1234,15 @@ export default function AccountPage() {
       setMessage("本地预览模式不会修改账号中的记忆。");
       return;
     }
-    if (busy || !window.confirm("删除这条长期记忆？")) return;
+    if (busy) return;
+    const confirmed = await showAppConfirm({
+      title: "删除长期记忆",
+      message: "确定删除这条长期记忆吗？",
+      confirmText: "删除",
+      cancelText: "取消",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     await runBusy(async () => {
       await deleteAssistantMemory(memory.id);
       setAssistantMemories((current) =>
@@ -1184,12 +1268,15 @@ export default function AccountPage() {
       setMessage("本地预览已清空长期记忆。");
       return;
     }
-    if (
-      busy ||
-      !assistantMemories.length ||
-      !window.confirm("清空全部长期记忆？此操作不可恢复。")
-    )
-      return;
+    if (busy || !assistantMemories.length) return;
+    const confirmed = await showAppConfirm({
+      title: "清空全部长期记忆",
+      message: "清空全部长期记忆？此操作不可恢复。",
+      confirmText: "确认清空",
+      cancelText: "取消",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     await runBusy(async () => {
       await clearAssistantMemories();
       setAssistantMemories([]);
@@ -1443,8 +1530,9 @@ export default function AccountPage() {
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
+                  disabled={savingAvatar}
                   onClick={() => profileAvatarInputRef.current?.click()}
-                  className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--accent)]/10 text-xl font-semibold text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--accent)]/10 text-xl font-semibold text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-70"
                   aria-label="上传头像"
                   data-tip="点击更换头像"
                 >
@@ -1454,6 +1542,11 @@ export default function AccountPage() {
                     watcha={!localPreview && Boolean(user.tokendanceSubject)}
                     size={56}
                   />
+                  {savingAvatar && (
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/45 text-white" aria-label="正在保存头像">
+                      <RefreshCw size={18} className="animate-spin" aria-hidden="true" />
+                    </span>
+                  )}
                   <input
                     ref={profileAvatarInputRef}
                     type="file"
@@ -1471,6 +1564,17 @@ export default function AccountPage() {
                       ? "本地账号 · 名称同时用于登录"
                       : "观猹账号 · 个人阅读空间"}
                   </p>
+                  {profileAvatar && (
+                    <button
+                      type="button"
+                      disabled={savingAvatar || busy}
+                      onClick={() => void persistAvatar("", "已恢复默认头像。")}
+                      className="mt-1 inline-flex items-center gap-1 text-xs text-[var(--accent)] hover:underline disabled:opacity-50"
+                    >
+                      <RotateCcw size={12} aria-hidden="true" />
+                      恢复默认头像
+                    </button>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -1770,9 +1874,16 @@ export default function AccountPage() {
                       : "问答未开始";
                   return (
                     <li key={book.id} className="py-3 first:pt-0 last:pb-0">
+                      <a
+                        href={`/?view=reading&bookId=${encodeURIComponent(book.id)}`}
+                        className="group -mx-2 block rounded-lg px-2 py-1.5 transition-colors hover:bg-[var(--bg-secondary)]/60"
+                      >
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <p className="truncate font-medium">{book.name}</p>
+                          <p className="flex items-center gap-1.5 truncate font-medium group-hover:text-[var(--accent)]">
+                            <span className="truncate">{book.name}</span>
+                            <ExternalLink size={13} className="shrink-0 opacity-60 group-hover:opacity-100" aria-hidden="true" />
+                          </p>
                           <p className="mt-1 truncate text-xs text-[var(--text-secondary)]">
                             {book.author || "作者未知"} ·{" "}
                             {book.status === "finished"
@@ -1800,7 +1911,7 @@ export default function AccountPage() {
                           笔记 {progress.notes} 条
                         </span>
                         <span
-                          className={`rounded border px-2 py-1 ${progress.recommendations ? "border-emerald-500/25 bg-emerald-500/8 text-emerald-700" : "border-[var(--border)] bg-[var(--bg-secondary)]/55"}`}
+                          className={`rounded border px-2 py-1 ${progress.recommendations ? "border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-fg)]" : "border-[var(--border)] bg-[var(--bg-secondary)]/55"}`}
                         >
                           {progress.recommendations
                             ? "相关推荐已生成"
@@ -1815,6 +1926,7 @@ export default function AccountPage() {
                           }}
                         />
                       </div>
+                      </a>
                     </li>
                   );
                 })}
@@ -1957,7 +2069,7 @@ export default function AccountPage() {
                                     void handleDeleteQuote(quote, index)
                                   }
                                   disabled={busy}
-                                  className="icon-button h-9 w-9 text-red-600"
+                                  className="icon-button h-9 w-9 text-[var(--status-danger-fg)]"
                                   aria-label="删除金句"
                                   data-tip="删除金句"
                                 >
@@ -2035,7 +2147,7 @@ export default function AccountPage() {
                           void handleDeleteAssistantSession(session)
                         }
                         disabled={busy}
-                        className="btn-secondary min-h-10 shrink-0 px-3 text-sm text-red-600"
+                        className="btn-secondary min-h-10 shrink-0 px-3 text-sm text-[var(--status-danger-fg)]"
                       >
                         删除
                       </button>
@@ -2068,7 +2180,7 @@ export default function AccountPage() {
               </div>
               {assistantMemoryError && (
                 <p
-                  className="mt-4 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-800"
+                  className="mt-4 rounded-md border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-3 py-2 text-xs leading-5 text-[var(--status-warning-fg)]"
                   role="alert"
                 >
                   {assistantMemoryError}
@@ -2105,7 +2217,7 @@ export default function AccountPage() {
                             void handleDeleteAssistantMemory(memory)
                           }
                           disabled={busy}
-                          className="icon-button h-9 w-9 shrink-0 text-red-600"
+                          className="icon-button h-9 w-9 shrink-0 text-[var(--status-danger-fg)]"
                           aria-label="删除长期记忆"
                           data-tip="删除长期记忆"
                         >
@@ -2129,7 +2241,7 @@ export default function AccountPage() {
                   type="button"
                   onClick={() => void handleClearAssistantMemories()}
                   disabled={!assistantMemories.length || busy}
-                  className="btn-secondary inline-flex min-h-10 items-center gap-1.5 text-sm text-red-600 disabled:opacity-50"
+                  className="btn-secondary inline-flex min-h-10 items-center gap-1.5 text-sm text-[var(--status-danger-fg)] disabled:opacity-50"
                 >
                   <Trash2 size={15} aria-hidden="true" />
                   清空全部
@@ -2183,7 +2295,7 @@ export default function AccountPage() {
                         type="button"
                         onClick={() => void handleRecycleAction(item, "delete")}
                         disabled={busy}
-                        className="btn-secondary inline-flex min-h-10 items-center gap-1.5 text-sm text-red-600"
+                        className="btn-secondary inline-flex min-h-10 items-center gap-1.5 text-sm text-[var(--status-danger-fg)]"
                       >
                         <Trash2 size={15} aria-hidden="true" />
                         永久删除
@@ -2342,7 +2454,7 @@ export default function AccountPage() {
       <div className={styles.accountWindow}>
         <header className={`mac-glass ${styles.accountHeader}`}>
           <div className="flex min-w-0 flex-1 basis-32 items-center gap-3">
-            <Link href="/" className={`mac-glass ${styles.backControl} shrink-0`}>
+            <Link href="/" className={`${styles.backControl} shrink-0`}>
               <ArrowLeft size={16} aria-hidden="true" />
               <span className="hidden sm:inline">返回费曼读书助手</span>
               <span className="sm:hidden">返回</span>
@@ -2376,7 +2488,7 @@ export default function AccountPage() {
         </header>
         {localPreview && (
           <div
-            className="mx-4 mt-3 shrink-0 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 sm:mx-5"
+            className="mx-4 mt-3 shrink-0 rounded-md border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-3 py-2 text-xs text-[var(--status-warning-fg)] sm:mx-5"
             role="status"
           >
             本地调试预览模式：未连接观猹账号，操作不会影响实际账号记录。
@@ -2384,7 +2496,7 @@ export default function AccountPage() {
         )}
         {(message || error) && (
           <div
-            className={`mx-4 mt-3 shrink-0 rounded-md border px-3 py-2 text-sm sm:mx-5 ${error ? "border-red-500/30 bg-red-500/10 text-red-700" : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700"}`}
+            className={`mx-4 mt-3 shrink-0 rounded-md border px-3 py-2 text-sm sm:mx-5 ${error ? "border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]" : "border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-fg)]"}`}
             role={error ? "alert" : "status"}
           >
             {error || message}

@@ -152,7 +152,7 @@ describe('Settings AI privacy controls', () => {
 
     await waitFor(() => expect(tokendance.exchangeTokendanceCode).toHaveBeenCalledTimes(1))
     expect(screen.getByRole('button', { name: '验证并启用 AI' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '保存设置' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '保存设置' })).not.toBeInTheDocument()
     expect(saveAccountApiKeyMock).not.toHaveBeenCalled()
   })
 
@@ -176,12 +176,8 @@ describe('Settings AI privacy controls', () => {
     const { rerender } = renderSettings(onSettingsChange)
     await waitFor(() => expect(tokendance.exchangeTokendanceCode).toHaveBeenCalledTimes(1))
 
-    fireEvent.click(screen.getByRole('checkbox'))
-    const policy = screen.getByRole('dialog', { name: '隐私政策' })
-    const scrollContainer = policy.querySelector('[class*="overflow-y-auto"]') as HTMLElement
-    Object.defineProperty(scrollContainer, 'scrollHeight', { configurable: true, value: 100 })
-    Object.defineProperty(scrollContainer, 'clientHeight', { configurable: true, value: 100 })
-    fireEvent.scroll(scrollContainer)
+    fireEvent.click(screen.getByRole('switch'))
+    expect(screen.getByRole('dialog', { name: '隐私政策' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '已阅读并同意' }))
 
     mockAccountAccess.requestLogin = jest.fn()
@@ -189,7 +185,7 @@ describe('Settings AI privacy controls', () => {
     await act(async () => { resolveKey(savedApiKey) })
 
     expect(tokendance.exchangeTokendanceCode).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('checkbox')).toBeChecked()
+    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByPlaceholderText('TokenDance API Key')).toHaveValue('server-managed')
     expect(saveAccountApiKeyMock).toHaveBeenCalledTimes(1)
     expect(saveSettingsMock).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'server-managed', aiDataConsent: false }))
@@ -212,7 +208,7 @@ describe('Settings AI privacy controls', () => {
 
     renderSettings()
     expect(await screen.findByPlaceholderText('TokenDance API Key')).toHaveValue('server-managed')
-    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
     expect(tokendance.exchangeTokendanceCode).toHaveBeenCalledTimes(1)
   })
 
@@ -226,7 +222,7 @@ describe('Settings AI privacy controls', () => {
     expect(await screen.findByText('TokenDance 授权未能完成接收或保存，请重试“授权 TokenDance”。')).toBeInTheDocument()
     expect(getSettingsMock().apiKey).toBe('')
     expect(saveSettingsMock).not.toHaveBeenCalledWith(expect.objectContaining({ apiKey: savedApiKey }))
-    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
     expect(screen.getByRole('button', { name: '授权 TokenDance' })).toBeEnabled()
   })
 
@@ -277,7 +273,7 @@ describe('Settings AI privacy controls', () => {
     renderSettings(onSettingsChange)
     fireEvent.click(screen.getByRole('button', { name: '管理连接' }))
 
-    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('switch'))
 
     await waitFor(() => {
       expect(saveSettingsMock).toHaveBeenCalledWith(expect.objectContaining({
@@ -289,7 +285,7 @@ describe('Settings AI privacy controls', () => {
     expect(onSettingsChange).toHaveBeenCalledWith(expect.objectContaining({ aiDataConsent: false }))
   })
 
-  it('keeps consent acceptance in the draft until the API key is saved', async () => {
+  it('persists consent acceptance immediately and saves the API key on verify', async () => {
     getSettingsMock.mockReturnValue({ ...savedSettings, apiKey: '', aiDataConsent: false })
     renderSettings()
 
@@ -297,18 +293,16 @@ describe('Settings AI privacy controls', () => {
     saveSettingsMock.mockClear()
 
     fireEvent.change(screen.getByPlaceholderText('sk-...'), { target: { value: savedApiKey } })
-    fireEvent.click(screen.getByRole('checkbox'))
-    const policy = screen.getByRole('dialog', { name: '隐私政策' })
-    const scrollContainer = policy.querySelector('[class*="overflow-y-auto"]') as HTMLElement
-    Object.defineProperty(scrollContainer, 'scrollHeight', { configurable: true, value: 100 })
-    Object.defineProperty(scrollContainer, 'clientHeight', { configurable: true, value: 100 })
-    fireEvent.scroll(scrollContainer)
+    fireEvent.click(screen.getByRole('switch'))
+    expect(screen.getByRole('dialog', { name: '隐私政策' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '已阅读并同意' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '隐私政策' })).not.toBeInTheDocument())
-    expect(saveSettingsMock).not.toHaveBeenCalled()
+    expect(saveSettingsMock).toHaveBeenCalledWith(expect.objectContaining({
+      aiDataConsent: true
+    }))
 
-    fireEvent.click(screen.getByRole('button', { name: '保存设置' }))
+    fireEvent.click(screen.getByRole('button', { name: '验证并启用 AI' }))
     await waitFor(() => {
       expect(saveSettingsMock).toHaveBeenCalledWith(expect.objectContaining({
         apiKey: 'server-managed',
@@ -351,7 +345,7 @@ describe('Settings AI privacy controls', () => {
     await waitFor(() => expect(screen.getByPlaceholderText('sk-...')).toBeInTheDocument())
     saveSettingsMock.mockClear()
 
-    fireEvent.click(screen.getByRole('button', { name: '保存设置' }))
+    fireEvent.click(screen.getByRole('button', { name: '验证并启用 AI' }))
 
     expect(screen.getByRole('alert')).toHaveTextContent('保存失败：请先填写 DeepSeek API Key')
     expect(saveSettingsMock).not.toHaveBeenCalled()

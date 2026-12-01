@@ -40,13 +40,14 @@ import { useAccountAccess } from './AuthGuard'
 interface Props {
   lang: Language
   book?: Book
+  embedded?: boolean
   onBookAdded?: (listId: string) => void
   onOpenBook?: (book: Book) => void
 }
 
 type ListFormMode = 'create' | 'edit' | null
 
-export default function BookListManager({ lang, book, onBookAdded, onOpenBook }: Props) {
+export default function BookListManager({ lang, book, embedded = false, onBookAdded, onOpenBook }: Props) {
   const { isAuthenticated, requestLogin } = useAccountAccess()
   const [lists, setLists] = useState<BookList[]>([])
   const [relations, setRelations] = useState<BookRelation[]>([])
@@ -211,28 +212,37 @@ export default function BookListManager({ lang, book, onBookAdded, onOpenBook }:
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
-        <div>
-          <h2 className="flex items-center gap-2 text-xl font-bold">
-            <AppIcon name={book ? 'bookMarked' : 'library'} tone="blue" size={22} />
-            {book
-              ? (lang === 'zh' ? `整理《${book.name}》` : `Organize "${book.name}"`)
-              : (lang === 'zh' ? '自定义书单' : 'Custom Book Lists')}
-          </h2>
-          <p className="mt-1 text-sm text-[var(--text-secondary)]">
-            {book
-              ? (lang === 'zh' ? '管理书单归属，并建立与书架中其他书籍的阅读关系。' : 'Manage list membership and reading relationships with other books.')
-              : (lang === 'zh' ? '创建主题书单，并直接调整每个书单包含的书籍。' : 'Create themed lists and manage their books directly.')}
-          </p>
+      {embedded ? (
+        <div className="flex items-center justify-end">
+          <button type="button" onClick={openCreateForm} className="btn-primary text-sm py-2" disabled={busy}>
+            <AppIcon name="plus" size={16} />
+            {lang === 'zh' ? '新建书单' : 'New List'}
+          </button>
         </div>
-        <button type="button" onClick={openCreateForm} className="btn-primary text-sm py-2" disabled={busy}>
-          <AppIcon name="plus" size={16} />
-          {lang === 'zh' ? '新建书单' : 'New List'}
-        </button>
-      </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+          <div>
+            <h2 className="flex items-center gap-2 text-xl font-bold">
+              <AppIcon name={book ? 'bookMarked' : 'library'} tone="blue" size={22} />
+              {book
+                ? (lang === 'zh' ? `整理《${book.name}》` : `Organize "${book.name}"`)
+                : (lang === 'zh' ? '自定义书单' : 'Custom Book Lists')}
+            </h2>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">
+              {book
+                ? (lang === 'zh' ? '管理书单归属，并建立与书架中其他书籍的阅读关系。' : 'Manage list membership and reading relationships with other books.')
+                : (lang === 'zh' ? '创建主题书单，并直接调整每个书单包含的书籍。' : 'Create themed lists and manage their books directly.')}
+            </p>
+          </div>
+          <button type="button" onClick={openCreateForm} className="btn-primary text-sm py-2" disabled={busy}>
+            <AppIcon name="plus" size={16} />
+            {lang === 'zh' ? '新建书单' : 'New List'}
+          </button>
+        </div>
+      )}
 
       {error && (
-        <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">
+        <div role="alert" className="flex items-start gap-2 rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3 py-2 text-sm text-[var(--status-danger-fg)]">
           <AppIcon name="alert" tone="red" size={17} className="mt-0.5" />
           <span>{error}</span>
         </div>
@@ -373,7 +383,7 @@ function LibraryListEditor({
             onClick={() => onSelectList(list.id)}
             className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${
               selectedListId === list.id
-                ? 'bg-[var(--accent)] text-white'
+                ? 'bg-[var(--accent)] text-[var(--mac-on-accent)]'
                 : 'hover:bg-[var(--bg-secondary)]'
             }`}
           >
@@ -433,7 +443,7 @@ function LibraryListEditor({
                     <span className="block truncate text-sm font-medium">{candidate.name}</span>
                     {candidate.author && <span className="block truncate text-xs text-[var(--text-secondary)]">{candidate.author}</span>}
                   </button>
-                  <span className={`text-xs ${included ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--text-secondary)]'}`}>
+                  <span className={`text-xs ${included ? 'text-[var(--status-success-fg)]' : 'text-[var(--text-secondary)]'}`}>
                     {included ? (lang === 'zh' ? '已加入' : 'Included') : (lang === 'zh' ? '未加入' : 'Not included')}
                   </span>
                 </div>

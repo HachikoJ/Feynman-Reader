@@ -208,7 +208,7 @@
 }
 
 .loginStatusTitle {
-  color: color-mix(in srgb, var(--warning) 30%, var(--text-primary));
+  color: var(--status-warning-fg);
 }
 
 .accountWindow {
@@ -282,7 +282,7 @@
 }
 
 .accountPanel :global(.card) {
-  background-color: var(--mac-opaque, var(--bg-card));
+  background-color: var(--mac-surface, var(--bg-card));
   backdrop-filter: none;
   border-radius: 16px;
   box-shadow: none;

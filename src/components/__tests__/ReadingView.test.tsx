@@ -284,7 +284,7 @@ describe('ReadingView navigation position', () => {
     }
   })
 
-  it('returns to learning progress when expanding all phase sections', async () => {
+  it('expands all phase sections in place without forcing a scroll jump', async () => {
     render(
       <ReadingView
         book={sampleBook}
@@ -297,10 +297,8 @@ describe('ReadingView navigation position', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '展开全部' }))
 
-    await waitFor(() => expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledWith({
-      behavior: 'smooth',
-      block: 'start'
-    }))
+    expect(await screen.findByText('背景内容')).toBeInTheDocument()
+    expect(screen.getByText('作者信息')).toBeInTheDocument()
   })
 })
 
@@ -611,6 +609,45 @@ describe('ReadingView notes workspace', () => {
     fireEvent.click(filter)
     expect(screen.getByText('协作能力是智人的关键优势。')).toBeInTheDocument()
     expect(screen.queryByText('农业革命带来的影响。')).not.toBeInTheDocument()
+  })
+
+  it('defaults to the reader tab when source text exists and phase analyses are empty', () => {
+    render(<ReadingView book={annotatedBook} apiKey="" lang="zh" onBack={jest.fn()} onOpenSettings={jest.fn()} />)
+    expect(screen.getByTestId('reading-tab-reader')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('heading', { name: '第一章 认知革命' })).toBeInTheDocument()
+  })
+
+  it('deduplicates highlight content equal to quote and allows inline note editing while preserving highlight color', async () => {
+    const duplicateQuoteBook: Book = {
+      ...annotatedBook,
+      noteRecords: [{
+        id: 'note-dup',
+        type: 'note',
+        content: highlightQuote,
+        quote: highlightQuote,
+        color: 'pink',
+        source: 'reading',
+        createdAt: 1
+      }]
+    }
+    jest.spyOn(store, 'getBook').mockImplementation(() => duplicateQuoteBook)
+    render(<ReadingView book={duplicateQuoteBook} apiKey="" lang="zh" onBack={jest.fn()} onOpenSettings={jest.fn()} />)
+    fireEvent.click(screen.getByTestId('reading-tab-notes'))
+
+    expect(screen.getAllByText(highlightQuote)).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+    fireEvent.change(screen.getByLabelText('编辑笔记内容'), { target: { value: '补充的个人理解' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    await waitFor(() => expect(store.updateBook).toHaveBeenCalledWith(duplicateQuoteBook.id, {
+      noteRecords: [expect.objectContaining({
+        id: 'note-dup',
+        content: '补充的个人理解',
+        quote: highlightQuote,
+        color: 'pink'
+      })]
+    }))
   })
 
   it('stores tags when saving a highlight with a note', async () => {

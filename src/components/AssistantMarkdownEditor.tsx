@@ -257,7 +257,7 @@ function getMentionQuery(editor: LexicalEditor): MentionQuery | null {
     const anchorNode = selection.anchor.getNode()
     if (!$isTextNode(anchorNode)) return null
     const beforeCursor = anchorNode.getTextContent().slice(0, selection.anchor.offset)
-    const match = beforeCursor.match(/(?:^|\s)(@[^\s@]*)$/)
+    const match = beforeCursor.match(/(?:^|[\s\u4e00-\u9fff，。！？、])(@[^\s@]*)$/)
     if (!match) return null
     return {
       start: selection.anchor.offset - match[1].length,
@@ -364,7 +364,7 @@ function EditorBridge({
       if ($isTextNode(anchorNode)) {
         const offset = selection.anchor.offset
         const beforeCursor = anchorNode.getTextContent().slice(0, offset)
-        const match = beforeCursor.match(/(?:^|\s)(@[^\s@]*)$/)
+        const match = beforeCursor.match(/(?:^|[\s\u4e00-\u9fff，。！？、])(@[^\s@]*)$/)
         if (match) {
           const start = offset - match[1].length
           selection.anchor.set(anchorNode.getKey(), start, 'text')

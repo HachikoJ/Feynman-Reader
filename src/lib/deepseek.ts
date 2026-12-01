@@ -358,16 +358,27 @@ export function parsePracticeEvaluation(response: string): PracticeEvaluation {
     }
   }
 
+  const accuracy = scores.accuracy as number
+  const completeness = scores.completeness as number
+  const clarity = scores.clarity as number
+  const minDimension = Math.min(accuracy, completeness, clarity)
+  let overall = scores.overall as number
+  if (minDimension < 40) {
+    overall = Math.min(overall, 50)
+  } else if (minDimension < 50) {
+    overall = Math.min(overall, 60)
+  }
+
   return {
     scores: {
-      accuracy: scores.accuracy as number,
-      completeness: scores.completeness as number,
-      clarity: scores.clarity as number,
-      overall: scores.overall as number
+      accuracy,
+      completeness,
+      clarity,
+      overall
     },
     review: candidate.review.trim(),
-    // Passing is derived locally so the model cannot override the threshold.
-    passed: (scores.overall as number) >= 60
+    // Passing is derived locally after dimension-cap enforcement so the model cannot override the threshold.
+    passed: overall >= 60
   }
 }
 

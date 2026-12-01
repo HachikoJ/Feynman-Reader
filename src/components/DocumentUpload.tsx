@@ -29,6 +29,7 @@ interface Props {
   onBookAdded: (book: Book) => void
   onClose: () => void
   onOpenSettings?: () => void
+  initialFile?: File | null
 }
 
 type UploadStep = 'upload' | 'analyzing' | 'confirm'
@@ -51,12 +52,13 @@ function buildChapterIndex(chapters: { title: string; content: string; level?: n
   return index
 }
 
-export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSettings }: Props) {
+export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSettings, initialFile }: Props) {
   const { isAuthenticated, requestLogin } = useAccountAccess()
   const id = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
   const [step, setStep] = useState<UploadStep>('upload')
   const [error, setError] = useState<string | null>(null)
+  const [isDragging, setIsDragging] = useState(false)
   const [analyzing, setAnalyzing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [analyzedInfo, setAnalyzedInfo] = useState<AnalyzedBookInfo | null>(null)
@@ -140,10 +142,8 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
     }
   }
 
-  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const processFile = async (file: File) => {
     if (fileAnalysisInFlightRef.current) return
-    const file = e.target.files?.[0]
-    if (!file) return
 
     fileAnalysisInFlightRef.current = true
     setError(null)
@@ -271,6 +271,21 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
       }
     }
   }
+
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    await processFile(file)
+  }
+
+  const initialFileProcessedRef = useRef<File | null>(null)
+  useEffect(() => {
+    if (initialFile && initialFileProcessedRef.current !== initialFile) {
+      initialFileProcessedRef.current = initialFile
+      void processFile(initialFile)
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialFile])
 
   const handleAddTag = () => {
     if (!newTagName.trim()) return
@@ -405,13 +420,43 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
 
             <button
               type="button"
-              className={overlayStyles.uploadPicker}
+              className={`${overlayStyles.uploadPicker} ${isDragging ? 'border-[var(--accent)] bg-[var(--accent)]/10 ring-2 ring-[var(--accent)]/40' : ''}`}
               onClick={() => fileInputRef.current?.click()}
+              onDragEnter={event => {
+                event.preventDefault()
+                event.stopPropagation()
+                setIsDragging(true)
+              }}
+              onDragOver={event => {
+                event.preventDefault()
+                event.stopPropagation()
+                if (!isDragging) setIsDragging(true)
+              }}
+              onDragLeave={event => {
+                event.preventDefault()
+                event.stopPropagation()
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  setIsDragging(false)
+                }
+              }}
+              onDrop={event => {
+                event.preventDefault()
+                event.stopPropagation()
+                setIsDragging(false)
+                const droppedFile = event.dataTransfer?.files?.[0]
+                if (droppedFile) void processFile(droppedFile)
+              }}
             >
               <AppIcon name="folder" tone="blue" size={24} />
               <span className="min-w-0">
-                <span className="block font-semibold">{lang === 'zh' ? '点击选择电子书或文档' : 'Click to choose a book or document'}</span>
-                <span className="mt-1 block text-xs leading-5 text-[var(--text-secondary)]">{SUPPORTED_FILE_TYPES.join('  ')}</span>
+                <span className="block font-semibold">
+                  {isDragging
+                    ? (lang === 'zh' ? '松开鼠标以导入文件' : 'Drop file to import')
+                    : (lang === 'zh' ? '点击或拖拽电子书 / 文档到此处' : 'Click or drag & drop an e-book or document here')}
+                </span>
+                <span className="mt-1 block text-xs leading-5 text-[var(--text-secondary)]">
+                  EPUB / MOBI / PDF / TXT / MD · {SUPPORTED_FILE_TYPES.join('  ')}
+                </span>
               </span>
             </button>
 
@@ -430,7 +475,7 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
             </div>
 
             {error && (
-              <div role="alert" className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-700 dark:text-red-300">
+              <div role="alert" className="mt-4 rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-sm text-[var(--status-danger-fg)]">
                 {error}
               </div>
             )}
@@ -495,9 +540,9 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
 
             <div className={`mb-4 rounded-lg border p-3 text-sm ${
               analyzedInfo.confidence >= 70
-                ? 'border-emerald-500/20 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300'
+                ? 'border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-fg)]'
                 : analyzedInfo.confidence >= 40
-                ? 'border-amber-500/20 bg-amber-500/5 text-amber-700 dark:text-amber-300'
+                ? 'border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] text-[var(--status-warning-fg)]'
                 : 'border-[var(--border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)]'
             }`}>
               {analyzedInfo.confidence > 0
@@ -624,7 +669,7 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
                       <button
                         onClick={() => handleRemoveTag(idx)}
                         aria-label={lang === 'zh' ? '移除标签' : 'Remove tag'}
-                        className="ml-1 text-red-400 hover:text-red-500"
+                        className="ml-1 text-[var(--status-danger-fg)] hover:opacity-80"
                       >
                         <AppIcon name="close" size={14} />
                       </button>
@@ -692,7 +737,7 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
             </div>
 
             {error && (
-              <div role="alert" className="rounded-lg border border-red-500/25 bg-red-500/5 p-3 text-sm text-red-700 dark:text-red-300">
+              <div role="alert" className="rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-sm text-[var(--status-danger-fg)]">
                 {error}
               </div>
             )}

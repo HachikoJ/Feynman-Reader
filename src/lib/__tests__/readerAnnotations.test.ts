@@ -1,7 +1,10 @@
+/** @jest-environment jsdom */
+
 import {
   DEFAULT_HIGHLIGHT_COLOR,
   HIGHLIGHT_COLORS,
   MAX_SEARCH_TERM_LENGTH,
+  applyDomAnnotations,
   buildBookmarkSnippet,
   buildHighlightRanges,
   buildSearchSnippet,
@@ -165,5 +168,32 @@ describe('buildBookmarkSnippet', () => {
   it('falls back to a plain cut when there is no usable boundary', () => {
     expect(buildBookmarkSnippet('abcdefghijklmnop', 8)).toBe('abcdefgh…')
     expect(buildBookmarkSnippet('   ')).toBe('')
+  })
+})
+
+describe('applyDomAnnotations', () => {
+  it('marks text nodes across inline elements, skips .katex subtrees, and restores exact original Text nodes', () => {
+    const container = document.createElement('div')
+    container.innerHTML = '<p>Alpha <strong>beta</strong> gamma</p><span class="katex">beta formula</span>'
+    const originalStrongText = container.querySelector('strong')!.firstChild as Text
+
+    const cleanup = applyDomAnnotations(container, {
+      highlights: [highlight('h-dom', 'Alpha beta', { color: 'green' })],
+      bodyStart: 0,
+      searchKeyword: 'beta',
+      searchOffsets: [6],
+      activeSearchOffset: 6
+    })
+
+    expect(container.querySelector('.katex mark')).toBeNull()
+    const layered = container.querySelector('strong mark')
+    expect(layered).not.toBeNull()
+    expect(layered?.getAttribute('data-highlight-id')).toBe('h-dom')
+    expect(layered?.getAttribute('data-reader-color')).toBe('green')
+    expect(layered?.getAttribute('data-reader-search-active')).toBe('true')
+
+    cleanup()
+    expect(container.querySelector('mark')).toBeNull()
+    expect(container.querySelector('strong')!.firstChild).toBe(originalStrongText)
   })
 })

@@ -304,6 +304,35 @@ describe('practice evaluation parsing', () => {
       passed: true
     }))).toThrow('invalid accuracy score')
   })
+
+  it('caps overall score at 50 and fails when any dimension is below 40', () => {
+    const result = parsePracticeEvaluation(JSON.stringify({
+      scores: { accuracy: 39, completeness: 85, clarity: 90, overall: 72 },
+      review: '核心概念有偏差',
+      passed: true
+    }))
+
+    expect(result.scores.overall).toBe(50)
+    expect(result.passed).toBe(false)
+  })
+
+  it('caps overall score at 60 when any dimension is below 50', () => {
+    const capped = parsePracticeEvaluation(JSON.stringify({
+      scores: { accuracy: 45, completeness: 85, clarity: 85, overall: 74 },
+      review: '准确度偏低',
+      passed: true
+    }))
+    expect(capped.scores.overall).toBe(60)
+    expect(capped.passed).toBe(true)
+
+    const lowerKept = parsePracticeEvaluation(JSON.stringify({
+      scores: { accuracy: 45, completeness: 55, clarity: 60, overall: 54 },
+      review: '仍需完善',
+      passed: true
+    }))
+    expect(lowerKept.scores.overall).toBe(54)
+    expect(lowerKept.passed).toBe(false)
+  })
 })
 
 describe('AI data consent', () => {

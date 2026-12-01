@@ -32,7 +32,7 @@ export default function HighlightColorPicker({
   disabled?: boolean
 }) {
   return (
-    <div className="flex items-center gap-1.5" role="group" aria-label={zh ? '划线颜色' : 'Highlight color'}>
+    <div className="flex items-center gap-0.5 [@media(pointer:coarse)]:gap-1" role="group" aria-label={zh ? '划线颜色' : 'Highlight color'}>
       {HIGHLIGHT_COLORS.map(color => (
         <button
           key={color}
@@ -41,10 +41,15 @@ export default function HighlightColorPicker({
           onClick={() => onChange(color)}
           aria-label={colorLabel(color, zh)}
           aria-pressed={value === color}
-          className={`h-6 w-6 rounded-full border border-black/10 transition dark:border-white/20 ${HIGHLIGHT_DOT_CLASSES[color]} ${
-            value === color ? 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-transparent' : 'opacity-70 hover:opacity-100'
-          } disabled:cursor-not-allowed disabled:opacity-40`}
-        />
+          className="inline-flex h-8 w-8 items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11"
+        >
+          <span
+            aria-hidden="true"
+            className={`h-5 w-5 rounded-full border border-black/15 transition dark:border-white/25 ${HIGHLIGHT_DOT_CLASSES[color]} ${
+              value === color ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-card)]' : 'opacity-75 hover:opacity-100'
+            }`}
+          />
+        </button>
       ))}
     </div>
   )

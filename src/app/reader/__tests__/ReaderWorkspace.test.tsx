@@ -66,6 +66,7 @@ import { READING_STEP_HISTORY_KEY } from '@/lib/appRoutes'
 
 beforeEach(() => {
   jest.clearAllMocks()
+  window.scrollTo = jest.fn()
   window.history.replaceState({}, '', '/')
   jest.mocked(reloadBookFromPersistence).mockResolvedValue(mockBook)
 })

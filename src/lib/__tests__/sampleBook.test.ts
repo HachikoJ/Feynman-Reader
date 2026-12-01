@@ -13,6 +13,11 @@ describe('bundled sample book', () => {
     expect(book.qaPracticeRecords[0].questions).toHaveLength(3)
     expect(book.qaPracticeRecords[0].questions.every(question => question.passed)).toBe(true)
     expect(book.bestScore).toBe(86)
+    expect(book.documentContent?.trim().length).toBeGreaterThan(200)
+    expect(book.chapters?.length).toBeGreaterThanOrEqual(3)
+    for (const chapter of book.chapters || []) {
+      expect(book.documentContent?.startsWith(chapter.title, chapter.start)).toBe(true)
+    }
   })
 
   it('returns an independent copy for each seed operation', () => {
