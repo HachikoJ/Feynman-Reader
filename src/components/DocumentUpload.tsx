@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useId } from 'react'
 import { Language } from '@/lib/i18n'
 import { logger } from '@/lib/logger'
 import {
@@ -13,18 +13,20 @@ import {
 import { AI_CONTEXT_LIMIT_EXCEEDED, AI_DATA_CONSENT_REQUIRED, AI_OUTPUT_INCOMPLETE, createDeepSeekClient, analyzeDocumentForBookInfo, AnalyzedBookInfo, GeneratedTag } from '@/lib/deepseek'
 import { AI_REQUEST_CANCELLED, AI_TASK_BUSY } from '@/lib/aiRequestManager'
 import { tokendanceRecoveryMessage } from '@/lib/tokendance'
-import { getSettings, addBook, flushPendingStoreWrites, reloadBookFromPersistence, BookTag, BookChapter } from '@/lib/store'
+import { getSettings, addBook, flushPendingStoreWrites, reloadBookFromPersistence, BookTag, BookChapter, type Book } from '@/lib/store'
 import { MAX_BOOK_TAGS, MAX_TAG_LENGTH } from '@/lib/dataLimits'
 import { detectMaliciousContent, sanitizeTextInput, validateAuthorName, validateBookName, validateContent } from '@/lib/validation'
 import { coverReadErrorMessage, readCoverFile } from '@/lib/coverImage'
 import { getSafeImageSrc } from '@/lib/safeUrl'
 import AppIcon from './AppIcon'
+import { keepTaskDialogFocus, useTaskDialogFocus } from './useTaskDialogFocus'
+import overlayStyles from './ReaderTaskOverlay.module.css'
 import { useAccountAccess } from './AuthGuard'
 import { isWatchaOAuthEnabled } from '@/lib/accountClient'
 
 interface Props {
   lang: Language
-  onBookAdded: () => void
+  onBookAdded: (book: Book) => void
   onClose: () => void
   onOpenSettings?: () => void
 }
@@ -51,6 +53,8 @@ function buildChapterIndex(chapters: { title: string; content: string; level?: n
 
 export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSettings }: Props) {
   const { isAuthenticated, requestLogin } = useAccountAccess()
+  const id = useId()
+  const dialogRef = useRef<HTMLDivElement>(null)
   const [step, setStep] = useState<UploadStep>('upload')
   const [error, setError] = useState<string | null>(null)
   const [analyzing, setAnalyzing] = useState(false)
@@ -79,6 +83,14 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
   const fileAnalysisInFlightRef = useRef(false)
   const saveInFlightRef = useRef(false)
   const coverReadControllerRef = useRef<AbortController | null>(null)
+
+  useTaskDialogFocus(dialogRef)
+
+  useEffect(() => {
+    if (step !== 'upload' && document.activeElement === document.body) {
+      dialogRef.current?.focus({ preventScroll: true })
+    }
+  }, [step])
 
   useEffect(() => () => {
     coverReadControllerRef.current?.abort()
@@ -335,7 +347,7 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
       )
       bookId = book.id
       await flushPendingStoreWrites()
-      onBookAdded()
+      onBookAdded(book)
       onClose()
     } catch (saveError) {
       if (bookId) await reloadBookFromPersistence(bookId).catch(() => undefined)
@@ -351,14 +363,30 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
   const coverPreview = getSafeImageSrc(bookCover)
 
   return (
-    <div className="modal-overlay" onClick={handleClose}>
-      <div className="modal-content product-dialog max-h-[calc(100dvh-32px)]" onClick={e => e.stopPropagation()}>
+    <div className={`modal-overlay ${overlayStyles.backdrop}`} onClick={handleClose}>
+      <div
+        ref={dialogRef}
+        className={`modal-content product-dialog ${overlayStyles.dialog}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={`${id}-title`}
+        aria-describedby={`${id}-description`}
+        tabIndex={-1}
+        onClick={event => event.stopPropagation()}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+            event.stopPropagation()
+            handleClose()
+          }
+          keepTaskDialogFocus(event)
+        }}
+      >
         <div className="product-dialog-header">
           <div className="product-dialog-title">
             <span className="product-dialog-title-icon"><AppIcon name="bookOpen" size={19} /></span>
             <div>
-              <h2>{lang === 'zh' ? '导入书籍' : 'Import Book'}</h2>
-              <p>{lang === 'zh' ? '导入原文后，书名、作者、封面、标签都可以自由修改' : 'Import a source, then edit title, author, cover, and tags freely'}</p>
+              <h2 id={`${id}-title`}>{lang === 'zh' ? '导入书籍' : 'Import Book'}</h2>
+              <p id={`${id}-description`}>{lang === 'zh' ? '导入原文后，书名、作者、封面、标签都可以自由修改' : 'Import a source, then edit title, author, cover, and tags freely'}</p>
             </div>
           </div>
           <button type="button" onClick={handleClose} disabled={saving} className="icon-button shrink-0" aria-label={lang === 'zh' ? '关闭导入窗口' : 'Close import dialog'} data-tip={lang === 'zh' ? '关闭' : 'Close'}>
@@ -375,23 +403,17 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
                 : `Supports ${SUPPORTED_FILE_TYPE_HINT} and more (max ${MAX_DOCUMENT_FILE_SIZE / 1024 / 1024}MB). EPUB / MOBI / AZW3 / FB2 automatically provide title, author, cover, and chapters; DOCX / DOC and PDF are converted into readable, highlightable text.`}
             </p>
 
-            <div
-              className="product-dialog-dropzone"
+            <button
+              type="button"
+              className={overlayStyles.uploadPicker}
               onClick={() => fileInputRef.current?.click()}
-              role="button"
-              tabIndex={0}
-              onKeyDown={event => {
-                if (event.key === 'Enter' || event.key === ' ') fileInputRef.current?.click()
-              }}
             >
-              <AppIcon name="folder" tone="blue" size={34} />
-              <p className="font-medium text-[var(--text-primary)]">
-                {lang === 'zh' ? '点击选择电子书或文档' : 'Click to choose a book or document'}
-              </p>
-              <p className="mt-2 text-xs text-[var(--text-secondary)]">
-                {SUPPORTED_FILE_TYPES.join('  ')}
-              </p>
-            </div>
+              <AppIcon name="folder" tone="blue" size={24} />
+              <span className="min-w-0">
+                <span className="block font-semibold">{lang === 'zh' ? '点击选择电子书或文档' : 'Click to choose a book or document'}</span>
+                <span className="mt-1 block text-xs leading-5 text-[var(--text-secondary)]">{SUPPORTED_FILE_TYPES.join('  ')}</span>
+              </span>
+            </button>
 
             <input
               ref={fileInputRef}
@@ -408,7 +430,7 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
             </div>
 
             {error && (
-              <div className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400">
+              <div role="alert" className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-700 dark:text-red-300">
                 {error}
               </div>
             )}
@@ -416,7 +438,7 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
         )}
 
         {analysisWarning && step === 'confirm' && (
-          <div role="status" className="product-dialog-status-warning mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg px-4 py-3 text-sm">
+          <div role="status" className="product-dialog-status-warning mb-4 flex flex-col items-stretch gap-3 rounded-lg px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
             <span className="min-w-0 flex-1">{analysisWarning}</span>
             {!getSettings().apiKey && onOpenSettings && (
               <button type="button" onClick={() => {
@@ -426,7 +448,7 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
                 }
                 onClose()
                 onOpenSettings()
-              }} className="btn-secondary min-h-10 shrink-0 !px-3 !text-sm">
+              }} className="btn-secondary min-h-11 shrink-0 !px-3 !text-sm">
                 {isAuthenticated
                   ? (lang === 'zh' ? '去配置 TokenDance' : 'Set up TokenDance')
                   : (lang === 'zh' ? '登录账号' : 'Sign in')}
@@ -436,8 +458,8 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
         )}
 
         {step === 'analyzing' && (
-          <div className="text-center py-12">
-            <AppIcon name="scan" tone="accent" size={48} className="mx-auto mb-4 animate-pulse" />
+          <div role="status" className="py-12 text-center">
+            <AppIcon name="scan" tone="accent" size={48} className="mx-auto mb-4 motion-safe:animate-pulse" />
             <p className="text-[var(--text-secondary)]">
               {lang === 'zh' ? '正在解析书籍内容...' : 'Parsing the book...'}
             </p>
@@ -455,6 +477,21 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
                 ? '原文将用于站内阅读划线、阶段学习、费曼实践和相关推荐。'
                 : 'The source powers in-app reading, highlights, phase learning, Feynman practice, and recommendations.'}
             </div>
+
+            <details open className="border-b border-[var(--border)] pb-4">
+              <summary className="cursor-pointer text-sm font-medium">{lang === 'zh' ? '检查解析结果' : 'Check the parsed source'}</summary>
+              {chapters && chapters.length > 0 && (
+                <div className="mt-3">
+                  <p className="mb-1 text-xs text-[var(--text-secondary)]">{lang === 'zh' ? '目录预览' : 'Contents preview'}</p>
+                  <ul className="max-h-32 overflow-y-auto space-y-1 text-sm">
+                    {chapters.slice(0, 12).map((chapter, index) => <li key={index}>{chapter.title}</li>)}
+                  </ul>
+                  {chapters.length > 12 && <p className="mt-1 text-xs text-[var(--text-secondary)]">{lang === 'zh' ? `共 ${chapters.length} 节，此处展示前 12 节。` : `${chapters.length} sections in total; the first 12 are shown.`}</p>}
+                </div>
+              )}
+              <p className="mb-1 mt-3 text-xs text-[var(--text-secondary)]">{lang === 'zh' ? '正文预览 · 前 2,000 字符' : 'Source preview · first 2,000 characters'}</p>
+              <pre className={`${overlayStyles.documentPreview} max-h-48 overflow-y-auto whitespace-pre-wrap p-3 font-sans text-sm leading-6`}>{documentContent.slice(0, 2_000)}</pre>
+            </details>
 
             <div className={`mb-4 rounded-lg border p-3 text-sm ${
               analyzedInfo.confidence >= 70
@@ -526,11 +563,13 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
 
             {/* 书名 */}
             <div className="product-dialog-section">
-              <label className="product-dialog-label">
-                {lang === 'zh' ? '书名' : 'Book Title'} <span className="product-dialog-required">*</span>
+              <label htmlFor={`${id}-book-name`} className="product-dialog-label product-dialog-required">
+                {lang === 'zh' ? '书名' : 'Book Title'}
               </label>
               <input
+                id={`${id}-book-name`}
                 type="text"
+                aria-required="true"
                 value={bookName}
                 onChange={e => setBookName(e.target.value)}
                 className="input-field"
@@ -540,8 +579,9 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
 
             {/* 作者 */}
             <div className="product-dialog-section">
-              <label className="product-dialog-label">{lang === 'zh' ? '作者' : 'Author'}</label>
+              <label htmlFor={`${id}-author`} className="product-dialog-label">{lang === 'zh' ? '作者' : 'Author'}</label>
               <input
+                id={`${id}-author`}
                 type="text"
                 value={bookAuthor}
                 onChange={e => setBookAuthor(e.target.value)}
@@ -552,8 +592,9 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
 
             {/* 简介 */}
             <div className="product-dialog-section">
-              <label className="product-dialog-label">{lang === 'zh' ? '简介' : 'Description'}</label>
+              <label htmlFor={`${id}-book-description`} className="product-dialog-label">{lang === 'zh' ? '简介' : 'Description'}</label>
               <textarea
+                id={`${id}-book-description`}
                 ref={descTextareaRef}
                 value={bookDesc}
                 onChange={handleDescChange}
@@ -651,7 +692,7 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
             </div>
 
             {error && (
-              <div className="rounded-lg border border-red-500/25 bg-red-500/5 p-3 text-sm text-red-700 dark:text-red-300">
+              <div role="alert" className="rounded-lg border border-red-500/25 bg-red-500/5 p-3 text-sm text-red-700 dark:text-red-300">
                 {error}
               </div>
             )}
@@ -667,7 +708,7 @@ export default function DocumentUpload({ lang, onBookAdded, onClose, onOpenSetti
           {step === 'confirm' && analyzedInfo && (
             <button onClick={handleConfirm} disabled={saving || readingCover} className="btn-primary items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50">
               <AppIcon name="check" size={17} />
-              {saving ? (lang === 'zh' ? '正在保存...' : 'Saving...') : (lang === 'zh' ? '确认添加' : 'Confirm & Add')}
+              {saving ? (lang === 'zh' ? '正在保存...' : 'Saving...') : (lang === 'zh' ? '保存并阅读' : 'Save and read')}
             </button>
           )}
         </div>

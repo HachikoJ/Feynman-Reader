@@ -5,11 +5,13 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import Link from "next/link";
 import WatchaLogo from "@/components/WatchaLogo";
 import AccountAvatar from "@/components/AccountAvatar";
+import styles from "@/components/PreferenceSurfaces.module.css";
 import { useRouter } from "next/navigation";
 import {
   Archive,
@@ -1363,7 +1365,7 @@ export default function AccountPage() {
   if (loading)
     return (
       <main
-        className="flex min-h-screen items-center justify-center bg-[var(--bg-primary)] px-4"
+        className={`${styles.route} flex items-center justify-center px-4`}
         role="status"
       >
         <RefreshCw
@@ -1376,25 +1378,29 @@ export default function AccountPage() {
     );
   if (!user)
     return (
-      <main className="mx-auto flex min-h-screen max-w-md items-center bg-[var(--bg-primary)] px-4 py-8">
-        <section className="card w-full p-6 text-center">
-          {isWatchaOAuthEnabled() ? <WatchaLogo size={48} /> : <UserRound
-            className="mx-auto text-[var(--accent)]"
-            size={28}
-            aria-hidden="true"
-          />}
-          <h1 className="mt-3 text-xl font-bold">请先登录账号</h1>
-          <p className="mt-2 text-sm text-[var(--text-secondary)]">
-            登录后查看个人书架，继续阅读与练习。
-          </p>
-          <a
-            href={accountLoginHref("/account")}
-            className="btn-primary mt-5 inline-flex min-h-11 items-center gap-2"
-          >
-            <ExternalLink size={16} aria-hidden="true" />
-            前往登录
-          </a>
-        </section>
+      <main className={styles.route}>
+        <div className={styles.login}>
+          <Link href="/" className={`mac-glass ${styles.backControl}`}>
+            <ArrowLeft size={16} aria-hidden="true" />
+            返回费曼读书助手
+          </Link>
+          <section className={`mac-surface ${styles.loginPanel} ${styles.activatedPanel}`}>
+            <div className={styles.loginIcon}>
+              {isWatchaOAuthEnabled() ? <WatchaLogo size={48} /> : <UserRound size={28} aria-hidden="true" />}
+            </div>
+            <h1 className={styles.pageTitle}>请先登录账号</h1>
+            <p className="mt-2 text-sm text-[var(--text-secondary)]">
+              登录后查看个人书架，继续阅读与练习。
+            </p>
+            <a
+              href={accountLoginHref("/account")}
+              className="btn-primary mt-5 inline-flex min-h-11 items-center gap-2"
+            >
+              <ExternalLink size={16} aria-hidden="true" />
+              前往登录
+            </a>
+          </section>
+        </div>
       </main>
     );
 
@@ -2298,22 +2304,51 @@ export default function AccountPage() {
     return null;
   };
 
+  const selectTab = (id: AccountTab) => {
+    setActiveTab(id);
+    setSearchQuery("");
+    setMessage(null);
+    setError(null);
+  };
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex: number;
+    switch (event.key) {
+      case "Home":
+        nextIndex = 0;
+        break;
+      case "End":
+        nextIndex = tabs.length - 1;
+        break;
+      case "ArrowLeft":
+      case "ArrowUp":
+        nextIndex = (index - 1 + tabs.length) % tabs.length;
+        break;
+      case "ArrowRight":
+      case "ArrowDown":
+        nextIndex = (index + 1) % tabs.length;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    const next = tabs[nextIndex].id;
+    selectTab(next);
+    document.getElementById(`account-tab-${next}`)?.focus();
+  };
+
   return (
-    <main className="min-h-screen bg-[var(--bg-primary)] px-4 py-4 sm:px-6 sm:py-6">
-      <div className="mx-auto flex h-[calc(100vh-8rem)] min-h-[480px] max-w-6xl flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-glass-strong)] shadow-[var(--brand-shadow)]">
-        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3 sm:px-5">
-          <div className="flex min-w-0 items-center gap-3">
-            <Link
-              href="/"
-              className="inline-flex min-h-10 items-center gap-2 text-sm text-[var(--accent)]"
-            >
+    <main className={styles.route}>
+      <div className={styles.accountWindow}>
+        <header className={`mac-glass ${styles.accountHeader}`}>
+          <div className="flex min-w-0 flex-1 basis-32 items-center gap-3">
+            <Link href="/" className={`mac-glass ${styles.backControl} shrink-0`}>
               <ArrowLeft size={16} aria-hidden="true" />
               <span className="hidden sm:inline">返回费曼读书助手</span>
               <span className="sm:hidden">返回</span>
             </Link>
-            <span className="h-5 w-px bg-[var(--border)]" aria-hidden="true" />
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">账号中心</p>
+              <h1 className="truncate text-base font-semibold">账号中心</h1>
               <p className="truncate text-xs text-[var(--text-secondary)]">
                 {user.email ||
                   user.phone ||
@@ -2321,9 +2356,9 @@ export default function AccountPage() {
               </p>
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {adminAvailable && (
-              <a href="/admin/" className="btn-secondary inline-flex min-h-10 items-center gap-2 px-3 text-sm">
+              <a href="/admin/" className="btn-secondary inline-flex min-h-11 items-center gap-2 px-3 text-sm">
                 <LayoutDashboard size={16} aria-hidden="true" />
                 系统管理
               </a>
@@ -2332,7 +2367,7 @@ export default function AccountPage() {
               type="button"
               onClick={() => void handleLogout()}
               disabled={busy}
-              className="btn-secondary inline-flex min-h-10 items-center gap-2 px-3 text-sm"
+              className="btn-secondary inline-flex min-h-11 items-center gap-2 px-3 text-sm"
             >
               <LogOut size={16} aria-hidden="true" />
               {localPreview ? "退出预览" : "退出登录"}
@@ -2355,26 +2390,21 @@ export default function AccountPage() {
             {error || message}
           </div>
         )}
-        <div className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[190px_minmax(0,1fr)]">
-          <nav
-            className="shrink-0 border-b border-[var(--border)] p-3 md:border-b-0 md:border-r md:p-4"
-            aria-label="账号中心分区"
-            role="tablist"
-          >
-            <div className="flex gap-2 overflow-x-auto md:flex-col">
-              {tabs.map(({ id, label, icon: Icon }) => (
+        <div className={styles.accountLayout}>
+          <nav className={styles.accountNav} aria-label="账号中心">
+            <div className={styles.accountTabs} role="tablist" aria-label="账号中心分区">
+              {tabs.map(({ id, label, icon: Icon }, index) => (
                 <button
                   key={id}
+                  id={`account-tab-${id}`}
                   type="button"
                   role="tab"
                   aria-selected={activeTab === id}
-                  onClick={() => {
-                    setActiveTab(id);
-                    setSearchQuery("");
-                    setMessage(null);
-                    setError(null);
-                  }}
-                  className={`inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md px-3 text-sm font-medium transition md:w-full ${activeTab === id ? "bg-[var(--accent)] text-white shadow-sm" : "text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"}`}
+                  aria-controls="account-active-panel"
+                  tabIndex={activeTab === id ? 0 : -1}
+                  onClick={() => selectTab(id)}
+                  onKeyDown={event => handleTabKeyDown(event, index)}
+                  className={styles.accountTab}
                 >
                   <Icon size={16} aria-hidden="true" />
                   {label}
@@ -2383,14 +2413,18 @@ export default function AccountPage() {
             </div>
           </nav>
           <section
-            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4 sm:p-5"
+            id="account-active-panel"
+            className={styles.accountPanel}
             role="tabpanel"
-            aria-label={tabs.find((tab) => tab.id === activeTab)?.label}
+            aria-labelledby={`account-tab-${activeTab}`}
+            tabIndex={0}
           >
-            {renderPanel()}
+            <div className={styles.activatedPanel} key={activeTab}>
+              {renderPanel()}
+            </div>
           </section>
         </div>
-        <footer className="shrink-0 border-t border-[var(--border)] px-4 py-2 text-center text-xs text-[var(--text-secondary)] sm:text-left">
+        <footer className={styles.accountFooter}>
           账号数据仅对当前登录账号可见 ·{" "}
           <Link
             href="/privacy"

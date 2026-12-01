@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Book,
   BookStatus,
@@ -11,7 +12,9 @@ import {
   getAllCategories,
   getAllTags,
   getBookOrganizationSnapshot,
+  getBookLists,
   getBooks,
+  getBook,
   getSettings,
   reloadBookFromPersistence,
   reloadBookOrganizationFromPersistence,
@@ -28,6 +31,8 @@ import { AI_REQUEST_CANCELLED, AI_TASK_BUSY } from '@/lib/aiRequestManager'
 import { AlertCircle, ChartNoAxesCombined, ChevronDown, ChevronRight, LayoutGrid, List, Tag, X } from 'lucide-react'
 import DocumentUpload from './DocumentUpload'
 import HighlightImportDialog from './HighlightImportDialog'
+import QuickPractice, { type QuickPracticeSelection } from './QuickPractice'
+import { createSelectionSource } from '@/lib/selectionSources'
 import { validateBookName, validateAuthorName, validateContent, sanitizeTextInput, detectMaliciousContent } from '@/lib/validation'
 import { undoRedoManager, createDeleteBookAction, createBatchDeleteBooksAction } from '@/lib/undoRedo'
 import { getSafeImageSrc } from '@/lib/safeUrl'
@@ -41,11 +46,16 @@ import { showAppAlert } from '@/lib/appDialog'
 import { tokendanceRecoveryMessage } from '@/lib/tokendance'
 import { openAssistantWithPrompt } from '@/lib/assistantEvents'
 import { useAccountAccess } from './AuthGuard'
+import { keepTaskDialogFocus } from './useTaskDialogFocus'
 
 interface Props {
   lang: Language
-  onSelectBook: (book: Book) => void
+  onSelectBook: (book: Book, initialTab?: 'reader' | 'notes' | 'practice') => void
   onOpenSettings?: () => void
+  sidebarSlot?: HTMLElement | null
+  toolbarSlot?: HTMLElement | null
+  dockSlot?: HTMLElement | null
+  onSidebarSelection?: () => void
 }
 
 type TabFilter = 'all' | BookStatus
@@ -91,9 +101,10 @@ export function scoreReviewPriority(book: Pick<Book, 'status' | 'currentPhase' |
   return weakAnswers * 100 + unfinished * 18 + statusWeight + Math.min(45, Math.floor(daysSinceActivity * 3)) + Math.max(0, 80 - book.bestScore)
 }
 
-export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props) {
+export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarSlot, toolbarSlot, dockSlot, onSidebarSelection }: Props) {
   const { isAuthenticated, requestLogin } = useAccountAccess()
   const [books, setBooks] = useState<Book[]>([])
+  const [quickPractice, setQuickPractice] = useState<{ book: Book; selection?: QuickPracticeSelection } | null>(null)
   const [activeTab, setActiveTab] = useState<TabFilter>('all')
 
   // 分类列表
@@ -101,6 +112,10 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
   const [viewMode, setViewMode] = useState<ViewMode>('grid')
   const [showAddModal, setShowAddModal] = useState(false)
   const [editingBook, setEditingBook] = useState<Book | null>(null)
+  const addBookButton = useRef<HTMLButtonElement>(null)
+  const bookDialog = useRef<HTMLDivElement>(null)
+  const bookDialogTrigger = useRef<HTMLElement | null>(null)
+  const bookDialogOpen = showAddModal || Boolean(editingBook)
   const [newBookName, setNewBookName] = useState('')
   const [newBookAuthor, setNewBookAuthor] = useState('')
   const [newBookDesc, setNewBookDesc] = useState('')
@@ -122,8 +137,11 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
 
   // P0 新增：搜索功能
   const [searchQuery, setSearchQuery] = useState('')
+  const [searchValue, setSearchValue] = useState('')
   const [searchHistory, setSearchHistory] = useState<string[]>([])
-  const [showSearchHistory, setShowSearchHistory] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [selectedListId, setSelectedListId] = useState<string | null>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
   
   // 批量管理相关状态
   const [batchMode, setBatchMode] = useState(false)
@@ -166,6 +184,15 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
     setBooks(getBooks())
   }, [])
 
+  useEffect(() => {
+    if (!bookDialogOpen) return
+    const previousFocus = bookDialogTrigger.current ?? document.activeElement
+    bookDialog.current?.focus({ preventScroll: true })
+    return () => {
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({ preventScroll: true })
+    }
+  }, [bookDialogOpen])
+
   useEffect(() => () => {
     const reader = coverReaderRef.current
     coverReaderRef.current = null
@@ -199,37 +226,26 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
     }
   }, [])
 
-  const filteredBooks = useMemo(() => books
-    .filter(b => {
-      // 状态筛选
-      if (activeTab !== 'all' && b.status !== activeTab) return false
-      // 分类筛选
-      if (selectedCategory && !b.tags?.some(tag => tag.category === selectedCategory)) return false
-      // 标签筛选
-      if (selectedTag && !b.tags?.some(tag => tag.name === selectedTag)) return false
+  const lists = sidebarSlot ? getBookLists() : []
+  const selectedList = lists.find(list => list.id === selectedListId)
+  const selectedBookIds = selectedList ? new Set(selectedList.bookIds) : null
+  const sortedBooks = useMemo(() => [...books].sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt)), [books])
+  const searchTerms = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const filteredBooks = sortedBooks.filter(book => {
+    if (activeTab !== 'all' && book.status !== activeTab) return false
+    if (selectedBookIds && !selectedBookIds.has(book.id)) return false
+    if (selectedCategory && !book.tags?.some(tag => tag.category === selectedCategory)) return false
+    if (selectedTag && !book.tags?.some(tag => tag.name === selectedTag)) return false
+    if (!searchTerms.length) return true
 
-      // P0 新增：搜索功能
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase()
-        const searchableText = [
-          b.name,
-          b.author || '',
-          b.description || '',
-          ...(b.tags?.map(t => `${t.category} ${t.name}`) || [])
-        ].join(' ').toLowerCase()
-
-        // 简单的模糊搜索：检查所有搜索词是否都在文本中
-        const searchTerms = query.split(/\s+/).filter(t => t)
-        const matchesAllTerms = searchTerms.every(term => searchableText.includes(term))
-        if (!matchesAllTerms) return false
-      }
-
-      return true
-    }), [activeTab, books, searchQuery, selectedCategory, selectedTag])
-    .sort((a, b) => {
-      // 按更新时间降序排列（最近更新的在最前面）
-      return (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt)
-    })
+    const searchableText = [
+      book.name,
+      book.author || '',
+      book.description || '',
+      ...(book.tags?.map(tag => `${tag.category} ${tag.name}`) || [])
+    ].join(' ').toLowerCase()
+    return searchTerms.every(term => searchableText.includes(term))
+  })
 
   // P0 新增：搜索处理函数
   const handleSearchChange = (value: string) => {
@@ -237,13 +253,25 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
     if (value.trim() && !searchHistory.includes(value.trim())) {
       setSearchHistory([value.trim(), ...searchHistory.slice(0, 9)]) // 保留最近10条
     }
-    setShowSearchHistory(false)
   }
 
   const clearSearch = () => {
+    setSearchValue('')
     setSearchQuery('')
-    setShowSearchHistory(false)
+    setSearchOpen(false)
   }
+
+  useEffect(() => {
+    const focusSearch = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return
+      if (!searchRef.current || document.querySelector('[aria-modal="true"], .modal-overlay')) return
+      event.preventDefault()
+      searchRef.current.focus()
+      searchRef.current.select()
+    }
+    window.addEventListener('keydown', focusSearch)
+    return () => window.removeEventListener('keydown', focusSearch)
+  }, [])
 
   // 获取所有标签和分类
   const allTags = useMemo(() => getAllTags(), [books])
@@ -451,8 +479,9 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
     setNewTagCategory('')
   }
 
-  const openEditModal = (book: Book) => {
+  const openEditModal = (book: Book, trigger = document.activeElement) => {
     if (bookSaveInFlightRef.current) return
+    bookDialogTrigger.current = trigger instanceof HTMLElement ? trigger : null
     cancelCoverRead()
     setShowAddModal(false)
     setEditingBook(book)
@@ -468,8 +497,9 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
     }, 0)
   }
 
-  const openAddModal = () => {
+  const openAddModal = (trigger: HTMLElement) => {
     if (bookSaveInFlightRef.current) return
+    bookDialogTrigger.current = trigger
     resetForm()
     setEditingBook(null)
     setShowAddModal(true)
@@ -805,17 +835,115 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
     total: books.length,
     unread: books.filter(b => b.status === 'unread').length,
     reading: books.filter(b => b.status === 'reading').length,
-    finished: books.filter(b => b.status === 'finished').length,
-    avgScore: books.filter(b => b.bestScore > 0).reduce((sum, b) => sum + b.bestScore, 0) / 
-              (books.filter(b => b.bestScore > 0).length || 1)
+    finished: books.filter(book => book.status === 'finished').length
   }
 
+  // The lightweight cloud bookshelf does not include note or practice records.
+  const learningCounts = useMemo(() => {
+    if (books.some(book => book._summaryOnly)) return null
+    return books.reduce((counts, book) => {
+      for (const note of book.noteRecords || []) {
+        if (note.quote?.trim()) counts.highlights++
+        else if (note.type === 'note') counts.notes++
+      }
+      counts.practice += book.practiceRecords?.length || 0
+      return counts
+    }, { highlights: 0, notes: 0, practice: 0 })
+  }, [books])
+
   const tabs: { key: TabFilter; label: string; count: number }[] = [
-    { key: 'all', label: t(lang, 'bookshelf.tabs.all'), count: stats.total },
+    { key: 'all', label: lang === 'zh' ? '全部书籍' : 'All books', count: stats.total },
     { key: 'unread', label: t(lang, 'bookshelf.tabs.unread'), count: stats.unread },
     { key: 'reading', label: t(lang, 'bookshelf.tabs.reading'), count: stats.reading },
     { key: 'finished', label: t(lang, 'bookshelf.tabs.finished'), count: stats.finished }
   ]
+
+  const selectShelfStatus = (status: TabFilter) => {
+    setSelectedListId(null)
+    setActiveTab(status)
+  }
+  const selectShelfList = (id: string) => {
+    setActiveTab('all')
+    setSelectedListId(id || null)
+  }
+  const chooseSidebarFilter = (select: () => void) => {
+    select()
+    onSidebarSelection?.()
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }
+
+  const resumeBook = books.filter(book => book.status === 'reading' && (book.documentContent || book._summaryOnly) && getBookReadingPercentage(book) !== null)
+    .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))[0] || books.find(book => book.isSample)
+  const resumeProgress = resumeBook ? getBookReadingPercentage(resumeBook) : null
+  const resumeCover = resumeBook ? getSafeImageSrc(resumeBook.cover) : null
+  const showShelfOverview = activeTab === 'all' && !selectedList && !selectedCategory && !selectedTag && !searchQuery.trim() && !batchMode
+  const matchesQuery = searchOpen && Boolean(searchQuery.trim())
+  const visibleHistory = searchOpen && !searchQuery.trim() ? searchHistory.slice(0, 6) : []
+
+  const handleSearchKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-search-option]'))
+    const index = options.indexOf(document.activeElement as HTMLButtonElement)
+    if (event.key === 'Escape') {
+      setSearchOpen(false)
+      searchRef.current?.focus()
+    } else if (event.key === 'ArrowDown' && options.length) {
+      event.preventDefault()
+      options[Math.min(index + 1, options.length - 1)]?.focus()
+    } else if (event.key === 'ArrowUp' && index >= 0) {
+      event.preventDefault()
+      if (index === 0) searchRef.current?.focus()
+      else options[index - 1]?.focus()
+    } else if (event.key === 'Enter' && event.target === searchRef.current && matchesQuery && options[0]) {
+      event.preventDefault()
+      options[0].click()
+    }
+  }
+
+  const searchControl = books.length > 0 ? (
+    <div className="mac-shelf-search" onKeyDown={handleSearchKeys} onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setSearchOpen(false)
+    }}>
+      <AppIcon name="search" size={16} className="mac-search-icon" />
+      <input
+        ref={searchRef}
+        type="search"
+        value={searchValue}
+        onChange={event => {
+          const value = event.target.value
+          setSearchValue(value)
+          if (!(event.nativeEvent as InputEvent).isComposing) handleSearchChange(value)
+          setSearchOpen(true)
+        }}
+        onCompositionEnd={event => handleSearchChange(event.currentTarget.value)}
+        onFocus={() => setSearchOpen(true)}
+        placeholder={lang === 'zh' ? '搜索书籍' : 'Search books'}
+        className="input-field mac-search-input"
+        aria-label={lang === 'zh' ? '搜索书籍' : 'Search books'}
+        aria-keyshortcuts="Meta+K Control+K"
+      />
+      {searchValue ? <button type="button" onClick={() => { clearSearch(); searchRef.current?.focus() }} className="mac-search-clear" aria-label={lang === 'zh' ? '清除搜索' : 'Clear search'}><X size={16} aria-hidden="true" /></button> : <kbd aria-hidden="true">⌘ K</kbd>}
+      {searchOpen && (matchesQuery || visibleHistory.length > 0) && (
+        <div className="mac-search-popup mac-glass" aria-label={lang === 'zh' ? '书籍搜索建议' : 'Book search suggestions'}>
+          {matchesQuery ? filteredBooks.length > 0 ? filteredBooks.slice(0, 7).map(book => (
+            <button key={book.id} type="button" data-search-option onClick={() => { setSearchOpen(false); handleSelectBook(book) }}>
+              <AppIcon name="bookOpen" size={17} /><span className="min-w-0 flex-1 truncate">{book.name}</span>{book.author && <small className="truncate">{book.author}</small>}
+            </button>
+          )) : <p className="px-3 py-3 text-sm text-[var(--text-secondary)]" role="status">{lang === 'zh' ? '没有匹配的书籍' : 'No matching books'}</p> : visibleHistory.map(term => (
+            <button key={term} type="button" data-search-option onClick={() => { setSearchValue(term); handleSearchChange(term); searchRef.current?.focus() }}>
+              <AppIcon name="refresh" size={16} /><span className="truncate">{term}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  ) : null
+
+  const addBookControl = (
+    <button ref={addBookButton} type="button" data-testid="add-book-button" onClick={event => openAddModal(event.currentTarget)} className={dockSlot ? undefined : 'btn-primary mac-shelf-add'} aria-label={t(lang, 'bookshelf.addBook')} data-tip={t(lang, 'bookshelf.addBook')}>
+      <AppIcon name="plus" size={17} /><span>{dockSlot ? (lang === 'zh' ? '添加' : 'Add') : t(lang, 'bookshelf.addBook')}</span>
+    </button>
+  )
 
   const reviewCandidates = books.filter(book => book.status !== 'unread' && (book.currentPhase < LEARNING_PHASES.length || book.bestScore < 80 || book.qaPracticeRecords?.some(record => record.questions.some(question => question.score !== undefined && question.score < 70))))
   const priorityReviewBook = reviewCandidates.sort((a, b) => scoreReviewPriority(b) - scoreReviewPriority(a) || b.updatedAt - a.updatedAt)[0]
@@ -823,9 +951,29 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
   const reviewBook = priorityReviewBook || books.filter(book => book.status !== 'unread')
     .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))[0]
 
-  const reviewPrompt = reviewBook?.qaPracticeRecords
-    ?.flatMap(record => record.questions)
-    .find(question => question.score !== undefined && question.score < 70)?.question
+  const reviewTarget = reviewBook?.qaPracticeRecords
+    ?.flatMap(record => record.questions.map((question, index) => ({ question, recordId: record.id, index })))
+    .find(({ question }) => question.score !== undefined && question.score < 70)
+  const reviewPrompt = reviewTarget?.question.question
+
+  const startReview = () => {
+    if (!reviewBook) return
+    if (!reviewTarget || reviewBook.isSample) {
+      onSelectBook(reviewBook)
+      return
+    }
+    setQuickPractice({
+      book: reviewBook,
+      selection: {
+        text: reviewTarget.question.question,
+        source: createSelectionSource(
+          { kind: 'question', bookId: reviewBook.id, recordId: reviewTarget.recordId, questionIndex: reviewTarget.index },
+          `${reviewBook.name} · ${reviewTarget.question.personaName}`,
+          reviewTarget.question.question
+        )
+      }
+    })
+  }
 
   const getNextLearningStep = (book: Book) => {
     if (reviewPrompt && book.id === reviewBook?.id) return lang === 'zh' ? '重新回答一道薄弱追问' : 'Retry one weak question'
@@ -978,13 +1126,13 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
 
         {!batchMode && (
           <div className="absolute right-3 top-3 flex items-center gap-1">
-            <button type="button" onClick={() => handleSelectBook(book)} className="icon-button h-9 w-9 text-[var(--accent)]" aria-label={lang === 'zh' ? '阅读' : 'Read'} data-tip={lang === 'zh' ? '阅读' : 'Read'}>
+            <button type="button" onClick={() => handleSelectBook(book)} className="icon-button mac-book-list-action text-[var(--accent)]" aria-label={lang === 'zh' ? '阅读' : 'Read'} data-tip={lang === 'zh' ? '阅读' : 'Read'}>
               <AppIcon name="bookOpen" size={15} />
             </button>
-            <button type="button" onClick={() => openEditModal(book)} className="icon-button h-9 w-9 text-amber-600" aria-label={lang === 'zh' ? '编辑' : 'Edit'} data-tip={lang === 'zh' ? '编辑' : 'Edit'}>
+            <button type="button" onClick={event => openEditModal(book, event.currentTarget)} className="icon-button mac-book-list-action text-amber-600" aria-label={lang === 'zh' ? '编辑' : 'Edit'} data-tip={lang === 'zh' ? '编辑' : 'Edit'}>
               <AppIcon name="edit" size={15} />
             </button>
-            <button type="button" onClick={() => handleDeleteBook(book)} className="icon-button h-9 w-9 text-red-500" aria-label={lang === 'zh' ? '删除' : 'Delete'} data-tip={lang === 'zh' ? '删除' : 'Delete'}>
+            <button type="button" onClick={() => handleDeleteBook(book)} className="icon-button mac-book-list-action text-red-500" aria-label={lang === 'zh' ? '删除' : 'Delete'} data-tip={lang === 'zh' ? '删除' : 'Delete'}>
               <AppIcon name="trash" size={15} />
             </button>
           </div>
@@ -1012,139 +1160,138 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
         </div>
       )}
 
-      <div className="mb-3 grid gap-3 lg:grid-cols-[minmax(14rem,1fr)_minmax(0,36rem)] lg:items-center">
-        <div className="flex min-w-0 items-end justify-between gap-3 lg:block">
-          <div className="min-w-0">
-            <h1 className="text-2xl font-bold sm:text-3xl">{t(lang, 'bookshelf.title')}</h1>
-            <p className="mt-1 truncate text-xs text-[var(--text-secondary)] sm:text-sm">
-              {lang === 'zh'
-                ? `${stats.total} 本 · ${stats.reading} 本在读 · ${stats.finished} 本已读`
-                : `${stats.total} books · ${stats.reading} reading · ${stats.finished} finished`}
-            </p>
-          </div>
-          {books.length > 0 && (
-            <button onClick={() => setShowCharts(!showCharts)} className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--accent)] lg:mt-2">
-              <ChartNoAxesCombined size={15} aria-hidden="true" />
-              {lang === 'zh' ? '书架分析' : 'Analytics'}
-              {showCharts ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+      {sidebarSlot && createPortal(
+        <>
+          <h2 className="mac-sidebar-label">{lang === 'zh' ? '书库' : 'Library'}</h2>
+          {tabs.map(tab => (
+            <button key={tab.key} type="button" className="mac-side-item" aria-pressed={!selectedList && activeTab === tab.key} onClick={() => chooseSidebarFilter(() => selectShelfStatus(tab.key))}>
+              {tab.key === 'all' ? <AppIcon name="library" size={17} /> : getStatusIcon(tab.key, 17, true)}<span>{tab.label}</span><small>{tab.count}</small>
             </button>
-          )}
+          ))}
+          <h2 className="mac-sidebar-label">{lang === 'zh' ? '书单' : 'Reading lists'}</h2>
+          {lists.map(list => (
+            <button key={list.id} type="button" className="mac-side-item" title={list.name} aria-pressed={selectedList?.id === list.id} onClick={() => chooseSidebarFilter(() => selectShelfList(list.id))}>
+              <AppIcon name="folder" size={17} /><span>{list.name}</span><small>{list.bookIds.length}</small>
+            </button>
+          ))}
+          <button type="button" className="mac-side-item" onClick={() => { onSidebarSelection?.(); setShowBookLists(true) }}><AppIcon name="settings" size={17} /><span>{lang === 'zh' ? '管理书单' : 'Manage reading lists'}</span></button>
+        </>, sidebarSlot
+      )}
+      {toolbarSlot && createPortal(<div className="mac-shelf-header-controls">{searchControl}{!dockSlot && addBookControl}</div>, toolbarSlot)}
+      {dockSlot && createPortal(
+        <>
+          {books.length > 0 && <button type="button" onClick={() => searchRef.current?.focus()}><AppIcon name="search" size={17} /><span>{lang === 'zh' ? '搜索' : 'Search'}</span></button>}
+          {addBookControl}
+        </>, dockSlot
+      )}
+      <header className="mac-shelf-heading">
+        <div className="min-w-0">
+          <h1>{t(lang, 'bookshelf.title')}</h1>
+          <p>{lang === 'zh' ? `${stats.total} 本书 · ${stats.reading} 本在读` : `${stats.total} books · ${stats.reading} reading`}</p>
         </div>
+        {books.length > 0 && (
+          <button type="button" onClick={() => setShowCharts(open => !open)} aria-expanded={showCharts} className="mac-shelf-analytics btn-secondary text-xs">
+            <ChartNoAxesCombined size={15} aria-hidden="true" />
+            {lang === 'zh' ? '书架分析' : 'Analytics'}
+            {showCharts ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+          </button>
+        )}
+      </header>
+
+      {showShelfOverview && (resumeBook || reviewBook) && (
+      <div className="mac-shelf-overview">
+        {resumeBook && (
+          <section className="mac-shelf-feature" aria-labelledby="shelf-resume-title">
+            <div className="mac-shelf-feature-copy">
+              <p className="mac-shelf-feature-label"><AppIcon name="bookOpen" size={17} />{resumeBook.isSample ? (lang === 'zh' ? '示例书籍' : 'Sample book') : (lang === 'zh' ? '上次阅读' : 'Last read')}</p>
+              <h2 id="shelf-resume-title">{resumeBook.name}</h2>
+              {resumeBook.author && <p>{resumeBook.author}</p>}
+              <div className="mac-shelf-feature-actions">
+                <button type="button" className="mac-shelf-resume" onClick={() => onSelectBook(resumeBook, resumeProgress === null ? undefined : 'reader')}>
+                  {resumeProgress === null ? (lang === 'zh' ? '打开学习示例' : 'Explore the sample') : (lang === 'zh' ? '继续阅读原文' : 'Keep reading')}<AppIcon name="arrowRight" size={17} />
+                </button>
+                {resumeProgress !== null && <span>{lang === 'zh' ? `已读 ${resumeProgress}%` : `${resumeProgress}% read`}</span>}
+              </div>
+            </div>
+            {resumeCover && <img className="mac-shelf-feature-cover" src={resumeCover} alt="" referrerPolicy="no-referrer" />}
+          </section>
+        )}
+        <div className="mac-shelf-summary">
+          <section className="mac-surface mac-shelf-statistics" aria-labelledby="shelf-statistics-title">
+            <h2 id="shelf-statistics-title">{lang === 'zh' ? '学习概览' : 'Learning overview'}</h2>
+            <dl>
+              {learningCounts ? (
+                <>
+                  <div><dt>{lang === 'zh' ? '划线' : 'Highlights'}</dt><dd>{learningCounts.highlights}</dd></div>
+                  <div><dt>{lang === 'zh' ? '笔记' : 'Notes'}</dt><dd>{learningCounts.notes}</dd></div>
+                  <div><dt>{lang === 'zh' ? '费曼实践' : 'Practice'}</dt><dd>{learningCounts.practice}</dd></div>
+                </>
+              ) : (
+                <>
+                  <div><dt>{lang === 'zh' ? '未读' : 'Unread'}</dt><dd>{stats.unread}</dd></div>
+                  <div><dt>{lang === 'zh' ? '在读' : 'Reading'}</dt><dd>{stats.reading}</dd></div>
+                  <div><dt>{lang === 'zh' ? '已读' : 'Finished'}</dt><dd>{stats.finished}</dd></div>
+                </>
+              )}
+            </dl>
+          </section>
         {reviewBook && (
-          <section className="bookshelf-review min-w-0 rounded-lg border px-3 py-2 shadow-sm" aria-labelledby="today-review-title">
-            <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
+          <section className="bookshelf-review min-w-0 rounded-xl border px-3 py-2" aria-labelledby="today-review-title">
+            <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2">
               <button type="button" onClick={() => onSelectBook(reviewBook)} className="bookshelf-review-cover relative flex h-14 w-11 shrink-0 items-center justify-center overflow-hidden rounded-md shadow-sm" aria-label={lang === 'zh' ? `打开《${reviewBook.name}》` : `Open ${reviewBook.name}`}>
                 {getSafeImageSrc(reviewBook.cover) ? <img src={getSafeImageSrc(reviewBook.cover)!} alt="" className="h-full w-full object-cover" /> : <AppIcon name="bookOpen" size={20} aria-hidden="true" />}
               </button>
               <div className="min-w-0 flex-1">
                 <div className="bookshelf-review-label flex items-center gap-1.5 text-xs font-semibold">
-                  <span className="motion-safe:animate-pulse h-2 w-2 shrink-0 rounded-full bg-current" aria-hidden="true" />
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
                   <span className="truncate">{lang === 'zh' ? '今天该复习了 · 费曼复习提醒' : 'Time to review · Feynman review'}</span>
                 </div>
                 <h2 id="today-review-title" className="truncate text-sm font-semibold leading-5 text-[var(--text-primary)]">{reviewPrompt || (lang === 'zh' ? `继续《${reviewBook.name}》的理解练习` : `Continue learning ${reviewBook.name}`)}</h2>
                 <p className="truncate text-xs leading-5 text-[var(--text-secondary)]">{lang === 'zh' ? `${reviewBook.name} · ${getNextLearningStep(reviewBook)} · 5 分钟` : `${reviewBook.name} · ${getNextLearningStep(reviewBook)} · 5 min`}</p>
               </div>
-              <div className="col-span-2 grid grid-cols-2 gap-1.5 sm:col-span-1 sm:flex sm:shrink-0 sm:items-center">
-                <button type="button" onClick={() => onSelectBook(reviewBook)} className="btn-primary min-h-10 shrink-0 whitespace-nowrap px-2.5 text-xs"><AppIcon name="arrowRight" size={15} aria-hidden="true" /><span>{reviewBook.isSample ? (lang === 'zh' ? '查看示例' : 'Explore') : (lang === 'zh' ? '开始复习' : 'Review')}</span></button>
+              <div className="col-span-2 flex flex-wrap items-center gap-1.5">
+                <button type="button" onClick={startReview} className="btn-primary min-h-11 shrink-0 whitespace-nowrap px-2.5 text-xs"><AppIcon name="arrowRight" size={15} aria-hidden="true" /><span>{reviewBook.isSample ? (lang === 'zh' ? '查看示例' : 'Explore') : (lang === 'zh' ? '开始复习' : 'Review')}</span></button>
                 <button type="button" onClick={() => openAssistantWithPrompt(lang === 'zh' ? `请根据《${reviewBook.name}》的学习记录，为我安排今天的费曼复习：先指出最值得复述的记录，再给出 5 分钟练习步骤。` : `Based on my learning history for ${reviewBook.name}, plan today's Feynman review: choose the best item to explain again and give me a five-minute practice plan.`)} className="btn-secondary min-h-10 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs" aria-label={lang === 'zh' ? '让费曼小助手安排复习' : 'Ask Feynman Assistant'} data-tip={lang === 'zh' ? '让费曼小助手安排复习' : 'Ask Feynman Assistant'}><AppIcon name="sparkles" size={15} /><span>{lang === 'zh' ? '小助手安排' : 'Ask Assistant'}</span></button>
               </div>
             </div>
           </section>
         )}
+        </div>
       </div>
+      )}
 
-      {showCharts && books.length > 0 && <div className="mb-3"><LibraryAnalytics books={books} lang={lang} /></div>}
+      {showCharts && books.length > 0 && <div className="mb-5"><LibraryAnalytics books={books} lang={lang} /></div>}
 
-      <div className="bookshelf-toolbar mb-2 rounded-lg border border-[var(--border)] bg-[var(--bg-card)]/80 p-2 shadow-sm backdrop-blur-sm">
-        <div className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {books.length > 0 && (
-          <div className="relative w-28 shrink-0 sm:min-w-0 sm:flex-1 sm:max-w-56">
-              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)]"><AppIcon name="search" size={16} /></span>
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => handleSearchChange(e.target.value)}
-                onFocus={() => setShowSearchHistory(searchHistory.length > 0 && !searchQuery)}
-                placeholder={lang === 'zh' ? '搜索' : 'Search'}
-                className="input-field min-h-11 w-full !py-2 !pl-9 !pr-9 text-sm"
-                aria-label={lang === 'zh' ? '搜索书籍' : 'Search books'}
-              />
-              {searchQuery && (
-                <button
-                  onClick={clearSearch}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                >
-                  <AppIcon name="close" size={16} />
-                </button>
-              )}
-
-              {/* 搜索历史 */}
-              {showSearchHistory && searchHistory.length > 0 && (
-                <div className="absolute top-full left-0 right-0 mt-1 bg-[var(--bg-card)] border border-[var(--border)] rounded-xl shadow-lg overflow-hidden z-10">
-                  <div className="p-2">
-                    <div className="text-xs text-[var(--text-secondary)] px-2 py-1">
-                      {lang === 'zh' ? '搜索历史' : 'Search History'}
-                    </div>
-                    {searchHistory.map((term, idx) => (
-                      <button
-                        key={idx}
-                        onClick={() => {
-                          handleSearchChange(term)
-                          setShowSearchHistory(false)
-                        }}
-                        className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-[var(--bg-secondary)] text-sm flex items-center gap-2"
-                      >
-                        <AppIcon name="refresh" tone="muted" size={15} />
-                        {term}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-          </div>
-        )}
-        <div className="ml-auto flex shrink-0 gap-1">
-          <button data-testid="add-book-button" onClick={openAddModal} className="btn-primary h-11 min-h-11 w-11 min-w-11 whitespace-nowrap !px-0 py-2 text-xs lg:!w-auto lg:!px-3.5" aria-label={t(lang, 'bookshelf.addBook')} data-tip={t(lang, 'bookshelf.addBook')}>
-            <AppIcon name="plus" size={17} />
-            <span className="hidden lg:inline">{t(lang, 'bookshelf.addBook')}</span>
-          </button>
-          {books.length > 0 && (
-            <button onClick={() => setShowHighlightImport(true)} className="btn-secondary h-11 min-h-11 w-11 min-w-11 whitespace-nowrap !px-0 py-2 text-xs lg:!w-auto lg:!px-3.5" aria-label={lang === 'zh' ? '导入笔记' : 'Import notes'} data-tip={lang === 'zh' ? '导入笔记（微信读书、Kindle、Readwise 等平台的划线与笔记）' : 'Import notes (highlights and notes from WeChat Reading, Kindle, Readwise, and more)'}>
-              <AppIcon name="note" tone="amber" size={17} /><span className="hidden lg:inline">{lang === 'zh' ? '导入笔记' : 'Import Notes'}</span>
-            </button>
-          )}
-          <button onClick={() => setShowBookLists(true)} className="btn-secondary h-11 min-h-11 w-11 min-w-11 whitespace-nowrap !px-0 py-2 text-xs lg:!w-auto lg:!px-3.5" aria-label={lang === 'zh' ? '管理书单' : 'Manage lists'} data-tip={lang === 'zh' ? '书单' : 'Lists'}>
-            <AppIcon name="bookMarked" tone="violet" size={17} />
-            <span className="hidden lg:inline">{lang === 'zh' ? '书单' : 'Lists'}</span>
-          </button>
-          {books.length > 0 && (
-            <button
-              onClick={toggleBatchMode}
-              className={`${batchMode ? "btn-primary" : "btn-secondary"} h-11 min-h-11 w-11 min-w-11 whitespace-nowrap !px-0 py-2 text-xs lg:!w-auto lg:!px-3.5`}
-              aria-label={lang === 'zh' ? (batchMode ? '退出批量管理' : '批量管理') : (batchMode ? 'Exit batch mode' : 'Batch manage')}
-              data-tip={lang === 'zh' ? (batchMode ? '退出批量' : '批量管理') : (batchMode ? 'Exit Batch' : 'Batch')}
-            >
-              <AppIcon name={batchMode ? 'check' : 'clipboard'} size={17} />
-              <span className="hidden lg:inline">{lang === 'zh' ? (batchMode ? '退出批量' : '批量管理') : (batchMode ? 'Exit Batch' : 'Batch')}</span>
-            </button>
-          )}
-        </div>
-        </div>
-
-        <div className="mt-2 flex min-w-0 items-center gap-1.5 overflow-x-auto border-t border-[var(--border)] pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div className="flex min-w-max gap-1 rounded-lg bg-[var(--bg-secondary)] p-1">
+      <div className="bookshelf-toolbar">
+        {!toolbarSlot && <div className="mac-shelf-header-controls">{searchControl}{!dockSlot && addBookControl}</div>}
+        <div className="mac-shelf-inline-filters" data-sidebar={Boolean(sidebarSlot)}>
           {tabs.map(tab => (
-            <button
-              key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
-              className={`tab min-h-10 whitespace-nowrap px-2.5 text-xs sm:px-3 ${activeTab === tab.key ? 'active' : ''}`}
-            >
-              {tab.label}
-              <span className="ml-1 opacity-60">({tab.count})</span>
+            <button key={tab.key} type="button" onClick={() => selectShelfStatus(tab.key)} aria-pressed={!selectedList && activeTab === tab.key} className="mac-shelf-filter">
+              {tab.label}<span>{tab.count}</span>
             </button>
           ))}
+          {lists.length > 0 && <select className="mac-shelf-filter" aria-label={lang === 'zh' ? '按书单筛选' : 'Filter by reading list'} value={selectedList?.id || ''} onChange={event => selectShelfList(event.target.value)}>
+            <option value="">{lang === 'zh' ? '所有书单' : 'All lists'}</option>
+            {lists.map(list => <option key={list.id} value={list.id}>{list.name}</option>)}
+          </select>}
         </div>
-        
+        <div className="mac-shelf-section-heading">
+          <h2>{selectedList?.name || tabs.find(tab => tab.key === activeTab)?.label}</h2>
+          <div className="mac-shelf-actions">
+            <button type="button" onClick={() => setShowHighlightImport(true)} className="btn-secondary mac-shelf-action" aria-label={lang === 'zh' ? '导入笔记' : 'Import notes'} data-tip={lang === 'zh' ? '导入笔记（微信读书、Kindle、Readwise 等平台）' : 'Import notes from WeChat Reading, Kindle, Readwise and more'}>
+              <AppIcon name="note" size={17} /><span>{lang === 'zh' ? '导入笔记' : 'Import notes'}</span>
+            </button>
+            <button type="button" onClick={() => setShowBookLists(true)} className="btn-secondary mac-shelf-action" aria-label={lang === 'zh' ? '书单' : 'Lists'} data-tip={lang === 'zh' ? '书单' : 'Lists'}>
+              <AppIcon name="bookMarked" size={17} /><span>{lang === 'zh' ? '书单' : 'Lists'}</span>
+            </button>
+            {books.length > 0 && (
+              <button type="button" onClick={toggleBatchMode} className={`${batchMode ? 'btn-primary' : 'btn-secondary'} mac-shelf-action`}
+                aria-label={lang === 'zh' ? (batchMode ? '退出批量管理' : '批量管理') : (batchMode ? 'Exit batch mode' : 'Batch manage')}
+                data-tip={lang === 'zh' ? (batchMode ? '退出批量' : '批量管理') : (batchMode ? 'Exit batch' : 'Batch')}
+                aria-pressed={batchMode}>
+                <AppIcon name={batchMode ? 'check' : 'clipboard'} size={17} /><span>{lang === 'zh' ? (batchMode ? '退出批量' : '批量管理') : (batchMode ? 'Exit batch' : 'Batch')}</span>
+              </button>
+            )}
         {allTags.length > 0 && (
           <button
             onClick={() => setShowTagFilter(!showTagFilter)}
@@ -1155,10 +1302,10 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
             {(selectedCategory || selectedTag) && <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-label={lang === 'zh' ? '筛选已启用' : 'Filter active'} />}
           </button>
         )}
-        <div className="ml-auto flex shrink-0 gap-1 rounded-lg bg-[var(--bg-secondary)] p-1">
+        <div className="mac-shelf-view-switch" data-mode={viewMode} role="group" aria-label={lang === 'zh' ? '书架布局' : 'Shelf layout'}>
           <button
             onClick={() => setViewMode('grid')}
-            className={`flex h-10 w-10 items-center justify-center rounded ${viewMode === 'grid' ? 'bg-[var(--accent)] text-white' : ''}`}
+            type="button" aria-pressed={viewMode === 'grid'}
             aria-label={lang === 'zh' ? '网格视图' : 'Grid view'}
             data-tip={lang === 'zh' ? '网格视图' : 'Grid view'}
           >
@@ -1166,7 +1313,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
           </button>
           <button
             onClick={() => setViewMode('list')}
-            className={`flex h-10 w-10 items-center justify-center rounded ${viewMode === 'list' ? 'bg-[var(--accent)] text-white' : ''}`}
+            type="button" aria-pressed={viewMode === 'list'}
             aria-label={lang === 'zh' ? '列表视图' : 'List view'}
             data-tip={lang === 'zh' ? '列表视图' : 'List view'}
           >
@@ -1174,7 +1321,8 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
           </button>
         </div>
 
-      </div>
+          </div>
+        </div>
       </div>
 
       {/* 批量操作工具栏 */}
@@ -1276,15 +1424,12 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
       {filteredBooks.length === 0 ? (
         <div className="card text-center py-16">
           <AppIcon name="library" tone="blue" size={56} className="mx-auto mb-4" />
-          <p className="text-[var(--text-secondary)] text-lg">{t(lang, 'bookshelf.empty')}</p>
-          <button onClick={openAddModal} className="btn-primary mt-4">
-            <AppIcon name="plus" size={17} />
-            {t(lang, 'bookshelf.addBook')}
-          </button>
+          <p className="text-[var(--text-secondary)] text-lg">{books.length ? (lang === 'zh' ? '没有符合当前筛选的书籍' : 'No books match the current filters') : t(lang, 'bookshelf.empty')}</p>
+          {books.length > 0 ? <button type="button" className="btn-secondary mt-4" onClick={() => { clearSearch(); selectShelfStatus('all'); setSelectedTag(null); setSelectedCategory(null) }}>{lang === 'zh' ? '清除筛选' : 'Clear filters'}</button> : <button type="button" onClick={event => openAddModal(event.currentTarget)} className="btn-primary mt-4"><AppIcon name="plus" size={17} />{t(lang, 'bookshelf.addBook')}</button>}
         </div>
       ) : viewMode === 'grid' ? (
         // Grid View
-        <div className="bookshelf-room grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 sm:gap-x-4 md:grid-cols-4 lg:grid-cols-5">
+        <div className="bookshelf-room">
           {filteredBooks.map(book => (
             <div key={book.id} className="bookshelf-grid-item">
             <MobileSwipeCard
@@ -1319,8 +1464,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
               
               {/* Cover */}
               <div
-                className="bookshelf-book-cover relative aspect-[3/4] cursor-pointer bg-[var(--bg-secondary)]"
-                onClick={() => handleSelectBook(book)}
+                className="bookshelf-book-cover relative aspect-[3/4] bg-[var(--bg-secondary)]"
               >
                 {getSafeImageSrc(book.cover) ? (
                   <img src={getSafeImageSrc(book.cover)!} alt={book.name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
@@ -1331,7 +1475,8 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
                   </div>
                 )}
 
-                <div className={`absolute ${batchMode ? 'left-8' : 'left-1.5'} top-1.5 inline-flex items-center gap-1 rounded-md border border-white/70 px-1.5 py-1 text-[10px] font-semibold text-white shadow-md backdrop-blur-sm sm:text-xs ${
+                <button type="button" className="mac-open-cover" onClick={() => handleSelectBook(book)} aria-label={lang === 'zh' ? `打开《${book.name}》` : `Open ${book.name}`} aria-pressed={batchMode ? selectedBooks.has(book.id) : undefined} />
+                <div className={`pointer-events-none absolute ${batchMode ? 'left-8' : 'left-1.5'} top-1.5 inline-flex items-center gap-1 rounded-md border border-white/70 px-1.5 py-1 text-[10px] font-semibold text-white shadow-md sm:text-xs ${
                   book.status === 'unread'
                     ? 'bg-gray-600/90'
                     : book.status === 'reading'
@@ -1344,7 +1489,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
 
                 {book.isSample && (
                   <div
-                    className="absolute right-1.5 top-1.5 z-10 flex h-11 w-11 items-center justify-center rounded-full border-2 border-white/90 bg-[var(--accent)] px-1 text-[10px] font-bold leading-none text-white shadow-md sm:h-12 sm:w-12 sm:text-xs"
+                    className="mac-sample-badge"
                     aria-label={lang === 'zh' ? '示例书籍' : 'Sample book'}
                   >
                     {lang === 'zh' ? '示例' : 'Sample'}
@@ -1352,7 +1497,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
                 )}
 
                 {book.bestScore > 0 && (
-                  <div className={`absolute bottom-1.5 right-1.5 z-10 inline-flex items-center gap-1 rounded-md border border-white/80 px-2 py-1 text-xs font-semibold shadow-md backdrop-blur-sm ${
+                  <div className={`mac-book-score pointer-events-none absolute bottom-1.5 right-1.5 z-10 inline-flex items-center gap-1 rounded-md border border-white/80 px-2 py-1 text-xs font-semibold shadow-md backdrop-blur-sm ${
                     book.bestScore >= 60
                       ? 'bg-emerald-500/90 text-white'
                       : 'bg-amber-500/90 text-white'
@@ -1364,20 +1509,20 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
 
                 {/* Hover Actions - 右上角小图标 */}
                 {!batchMode && (
-                  <div className={`absolute right-2 ${book.isSample ? 'top-[4rem]' : 'top-2'} z-10 flex flex-col gap-1 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100`}>
+                  <div className={`mac-book-actions ${book.isSample ? 'mac-book-actions-sample' : ''}`}>
                     <button
                       onClick={(e) => { e.stopPropagation(); handleSelectBook(book) }}
                       type="button"
-                      className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--accent)] text-sm text-white shadow-sm transition-transform hover:scale-110"
+                      className="mac-book-action mac-book-action-open"
                       aria-label={lang === 'zh' ? '阅读' : 'Read'}
                       data-tip={lang === 'zh' ? '阅读' : 'Read'}
                     >
                       <AppIcon name="bookOpen" size={16} />
                     </button>
                     <button
-                      onClick={(e) => { e.stopPropagation(); openEditModal(book) }}
+                      onClick={(e) => { e.stopPropagation(); openEditModal(book, e.currentTarget) }}
                       type="button"
-                      className="flex h-9 w-9 items-center justify-center rounded-full bg-white/95 text-sm text-gray-700 shadow-sm transition-transform hover:scale-110"
+                      className="mac-book-action"
                       aria-label={lang === 'zh' ? '编辑' : 'Edit'}
                       data-tip={lang === 'zh' ? '编辑' : 'Edit'}
                     >
@@ -1386,7 +1531,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
                     <button
                       onClick={(e) => { e.stopPropagation(); handleDeleteBook(book) }}
                       type="button"
-                      className="flex h-9 w-9 items-center justify-center rounded-full bg-red-500 text-sm text-white shadow-sm transition-transform hover:scale-110"
+                      className="mac-book-action mac-book-action-delete"
                       aria-label={lang === 'zh' ? '删除' : 'Delete'}
                       data-tip={lang === 'zh' ? '删除' : 'Delete'}
                     >
@@ -1484,12 +1629,16 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
 
       {(showAddModal || editingBook) && (
         <div className="modal-overlay" onClick={closeBookModal}>
-          <div className="modal-content product-dialog max-h-[calc(100dvh-32px)]" onClick={e => e.stopPropagation()}>
+          <div className="modal-content product-dialog max-h-[calc(100dvh-32px)]" ref={bookDialog} role="dialog" aria-modal="true" aria-labelledby="shelf-book-dialog-title" tabIndex={-1}
+            onClick={event => event.stopPropagation()} onKeyDown={event => {
+              if (event.key === 'Escape') { event.stopPropagation(); closeBookModal() }
+              else keepTaskDialogFocus(event)
+            }}>
             <div className="product-dialog-header">
               <div className="product-dialog-title">
                 <span className="product-dialog-title-icon"><AppIcon name={editingBook ? 'edit' : 'bookOpen'} size={19} /></span>
                 <div>
-                  <h2>{editingBook ? (lang === 'zh' ? '编辑书籍' : 'Edit Book') : t(lang, 'bookshelf.addBook')}</h2>
+                  <h2 id="shelf-book-dialog-title">{editingBook ? (lang === 'zh' ? '编辑书籍' : 'Edit Book') : t(lang, 'bookshelf.addBook')}</h2>
                   <p>{editingBook ? (lang === 'zh' ? '更新书籍信息与阅读标签' : 'Update book details and tags') : (lang === 'zh' ? '创建一个清晰、可持续学习的阅读条目' : 'Create a focused reading entry')}</p>
                 </div>
               </div>
@@ -1740,8 +1889,14 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
       {showDocumentUpload && (
         <DocumentUpload
           lang={lang}
-          onBookAdded={() => setBooks(getBooks())}
-          onClose={() => setShowDocumentUpload(false)}
+          onBookAdded={book => {
+            setBooks(getBooks())
+            onSelectBook(book, 'reader')
+          }}
+          onClose={() => {
+            setShowDocumentUpload(false)
+            window.requestAnimationFrame(() => addBookButton.current?.focus({ preventScroll: true }))
+          }}
           onOpenSettings={onOpenSettings}
         />
       )}
@@ -1750,8 +1905,21 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings }: Props)
       {showHighlightImport && (
         <HighlightImportDialog
           lang={lang}
-          onImported={() => setBooks(getBooks())}
+          onImported={bookId => {
+            setBooks(getBooks())
+            const importedBook = getBook(bookId)
+            if (importedBook) setQuickPractice({ book: importedBook })
+          }}
           onClose={() => setShowHighlightImport(false)}
+        />
+      )}
+
+      {quickPractice && (
+        <QuickPractice
+          book={quickPractice.book}
+          selection={quickPractice.selection}
+          lang={lang}
+          onClose={() => setQuickPractice(null)}
         />
       )}
 

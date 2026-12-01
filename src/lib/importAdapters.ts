@@ -4,7 +4,7 @@ import { createLocalId } from './localId'
  * 外部阅读平台的划线 / 笔记导入。
  *
  * 只接入平台官方支持的方式：
- * - 官方开放 API（Readwise、Zotero）；
+ * - 官方开放 API（微信读书、Readwise、Zotero）；
  * - 官方 App 自带的「导出笔记」文本（微信读书、Kindle、Apple Books、得到等）。
  * 不使用任何 cookie、逆向或非官方抓取方案。
  */
@@ -1083,16 +1083,16 @@ export const PLATFORM_CAPABILITIES: PlatformCapability[] = [
   {
     id: 'wechat-reading',
     name: '微信读书',
-    kind: 'export',
-    detailZh: '没有对第三方开放的接口；用官方「导出笔记」把笔记导出为文本后导入。',
-    detailEn: 'No public API. Use the official “Export notes” to get the text, then import it.',
-    requirementZh: '官方导出笔记（TXT）',
-    requirementEn: 'Official notes export (TXT)',
-    guideZh: '在微信读书打开「我 → 笔记 → 右上角导出笔记」，选择「导出为 TXT / 复制全文」；回到「导入文本」把内容粘贴或上传即可。',
-    guideEn: 'In WeChat Reading open “Me → Notes → Export notes” and copy or save the TXT, then paste or upload it in “Import text”.',
-    officialUrl: 'https://weread.qq.com/',
-    officialUrlLabelZh: '打开微信读书（网页版可查看笔记）',
-    officialUrlLabelEn: 'Open WeChat Reading'
+    kind: 'api',
+    detailZh: '官方 API Key 可读取个人划线和想法，也支持导出笔记文本导入。',
+    detailEn: 'An official API key reads personal highlights and thoughts. Exported notes can also be imported.',
+    requirementZh: '在微信读书官方 Skill 页面获取 wrk- 开头的 API Key',
+    requirementEn: 'Get a wrk- API key from the official WeChat Reading Skill page',
+    guideZh: '打开微信读书官方 Skill 页面登录并获取 API Key → 在「官方 API」填写密钥 → 读取笔记本并选择一本书。也可在微信读书导出或复制笔记，在「导入文本」粘贴或上传。',
+    guideEn: 'Sign in on the official Skill page to get an API key, enter it in “Official API”, load your notebooks, and choose a book. You can also export or copy notes from WeChat Reading and paste or upload them in “Import text”.',
+    officialUrl: 'https://weread.qq.com/r/weread-skills',
+    officialUrlLabelZh: '获取微信读书 API Key',
+    officialUrlLabelEn: 'Get a WeChat Reading API key'
   },
   {
     id: 'kindle',

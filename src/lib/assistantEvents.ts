@@ -8,6 +8,8 @@ export interface AssistantOpenRequest {
   source?: AssistantSource
   /** Explicitly references this book for the current turn when no selected source is attached. */
   bookId?: string
+  /** Starts a separate Feynman practice session and preserves the current draft. */
+  practice?: boolean
 }
 
 export interface AssistantSelectionRequest {

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, type ReactNode } from 'react'
+import { useState, useEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -16,6 +16,7 @@ import { useAccountAccess } from './AuthGuard'
 import { isWatchaOAuthEnabled } from '@/lib/accountClient'
 import { isTokenDanceEnabled } from '@/lib/aiProviderPolicy'
 import WatchaLogo from './WatchaLogo'
+import styles from './PreferenceSurfaces.module.css'
 
 interface Props {
   lang: Language
@@ -80,14 +81,14 @@ const onboardingSteps: Record<Language, OnboardingStep[]> = {
     },
     {
       title: '需要 AI 时，配置 TokenDance',
-      description: <>请先<strong className="font-bold text-[var(--text-primary)]">{isWatchaOAuthEnabled() ? '使用【观猹】登录' : '登录账号'}</strong>，再为当前账号配置 TokenDance API Key。生成分析、评估、推荐或使用费曼小助手前，还需同意相关数据传输。</>,
+      description: <>请先<strong className="font-bold text-[var(--text-primary)]">{isWatchaOAuthEnabled() ? '使用【观猹】登录' : '登录账号'}</strong>，再为当前账号自行配置 TokenDance API Key。生成分析、评估、推荐或使用费曼小助手前，还需同意相关数据传输。</>,
       icon: Sparkles,
       iconTone: 'sky',
       tips: [
-        { text: '系统使用 DeepSeek V4 Flash；TokenDance 峰时火山方舟端口最高约省 20%', emphasis: '最高约省 20%', tone: 'emerald' },
-        { text: '限时优惠当前适用于峰时火山方舟端口，可在 TokenDance 设置路由偏好', emphasis: '限时优惠', tone: 'amber' },
+        { text: 'AI 调用费用由你的 TokenDance 账户承担', emphasis: '由你的 TokenDance 账户承担', tone: 'amber' },
+        { text: '可先浏览系统示例、导入资料、阅读原文和整理笔记', emphasis: '导入资料、阅读原文和整理笔记', tone: 'sky' },
         { text: 'API Key 登录后加密保存在服务端，不写入数据备份或浏览器明文', emphasis: '加密保存在服务端', tone: 'emerald' },
-        { text: '计费以 TokenDance 官方实时标准及后续通知为准', emphasis: '官方实时标准及后续通知', tone: 'amber' }
+        { text: '价格与实际扣费以 TokenDance 实时价目和账户账单为准', emphasis: '实时价目和账户账单', tone: 'amber' }
       ]
     }
   ],
@@ -127,14 +128,14 @@ const onboardingSteps: Record<Language, OnboardingStep[]> = {
     },
     {
       title: 'Configure TokenDance when you need AI',
-      description: `Sign in${isWatchaOAuthEnabled() ? ' with Watcha' : ''} first, then configure a TokenDance API key for the current account. Analysis, evaluation, recommendations, and Feynman Assistant also require data transfer consent.`,
+      description: `Sign in${isWatchaOAuthEnabled() ? ' with Watcha' : ''} first, then configure your own TokenDance API key for the current account. Analysis, evaluation, recommendations, and Feynman Assistant also require data transfer consent.`,
       icon: Sparkles,
       iconTone: 'sky',
       tips: [
-        { text: 'For DeepSeek V4 Flash, TokenDance offers up to about 20% off on the Volcengine Ark route during peak hours', emphasis: 'up to about 20% off', tone: 'emerald' },
-        { text: 'Limited-time savings currently apply to the Volcengine Ark route at peak hours; route preferences can be set in TokenDance', emphasis: 'Limited-time savings', tone: 'amber' },
+        { text: 'AI usage is charged to your own TokenDance account', emphasis: 'your own TokenDance account', tone: 'amber' },
+        { text: 'You can start by exploring the sample, importing materials, reading sources, and organizing notes', emphasis: 'importing materials, reading sources, and organizing notes', tone: 'sky' },
         { text: 'After sign-in, your API key is encrypted on the server and excluded from data backups and browser plaintext', emphasis: 'encrypted on the server', tone: 'emerald' },
-        { text: 'Billing follows TokenDance official real-time pricing and subsequent notices', emphasis: 'official real-time pricing', tone: 'amber' }
+        { text: 'Prices and charges follow TokenDance live pricing and your account bill', emphasis: 'live pricing and your account bill', tone: 'amber' }
       ]
     }
   ]
@@ -179,6 +180,8 @@ export default function Onboarding({ lang, aiConfigured, onComplete, onConfigure
   const { hasSignedInAccount, requestLogin } = useAccountAccess()
   const [currentStep, setCurrentStep] = useState(0)
   const [showTour, setShowTour] = useState(true)
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
   const accountAiConfigured = hasSignedInAccount && aiConfigured
   const watchaOAuthEnabled = isWatchaOAuthEnabled()
   const tokenDanceEnabled = isTokenDanceEnabled()
@@ -192,6 +195,20 @@ export default function Onboarding({ lang, aiConfigured, onComplete, onConfigure
     }
   }, [onComplete])
 
+  useEffect(() => {
+    if (!showTour) return
+    const trigger = document.activeElement
+    return () => {
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true })
+    }
+  }, [showTour])
+
+  useEffect(() => {
+    if (!showTour) return
+    if (bodyRef.current) bodyRef.current.scrollTop = 0
+    titleRef.current?.focus({ preventScroll: true })
+  }, [currentStep, showTour])
+
   const steps = [...(onboardingSteps[lang] || onboardingSteps.zh)].filter((_, index) => tokenDanceEnabled || index !== 3)
   if (accountAiConfigured && tokenDanceEnabled) {
     steps[steps.length - 1] = lang === 'zh'
@@ -203,7 +220,7 @@ export default function Onboarding({ lang, aiConfigured, onComplete, onConfigure
           tips: [
             { text: 'TokenDance API Key 已加密保存，AI 数据传输同意已生效', emphasis: '已加密保存', tone: 'emerald' },
             { text: '打开《追风筝的人》，查看完整示例', emphasis: '《追风筝的人》', tone: 'accent' },
-            { text: '添加自己的书，生成新的六阶段分析', emphasis: '添加自己的书', tone: 'sky' }
+            { text: 'AI 调用费用由你的 TokenDance 账户承担，以账户账单为准', emphasis: '由你的 TokenDance 账户承担', tone: 'amber' }
           ]
         }
       : {
@@ -214,7 +231,7 @@ export default function Onboarding({ lang, aiConfigured, onComplete, onConfigure
           tips: [
             { text: 'Your TokenDance API key is encrypted and AI data transfer consent is active', emphasis: 'is encrypted', tone: 'emerald' },
             { text: 'Open The Kite Runner to explore the complete example', emphasis: 'The Kite Runner', tone: 'accent' },
-            { text: 'Add your own book and generate a new six-phase analysis', emphasis: 'Add your own book', tone: 'sky' }
+            { text: 'AI usage is charged to your own TokenDance account according to your account bill', emphasis: 'your own TokenDance account', tone: 'amber' }
           ]
         }
   }
@@ -249,90 +266,84 @@ export default function Onboarding({ lang, aiConfigured, onComplete, onConfigure
     onComplete()
   }
 
+  const handleSheetKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      handleSkip()
+      return
+    }
+    if (event.key !== 'Tab') return
+
+    const controls = event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
+    const first = controls[0]
+    const last = controls[controls.length - 1]
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === titleRef.current)) {
+      event.preventDefault()
+      last?.focus()
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault()
+      first?.focus()
+    }
+  }
+
   if (!showTour) return null
 
   const step = steps[currentStep]
   const StepIcon = step.icon
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-2 backdrop-blur-sm sm:items-center sm:p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby="onboarding-title" className={`brand-dialog flex max-h-[calc(100dvh-1rem)] w-full max-w-xl flex-col overflow-hidden rounded-xl animate-fade-in sm:max-h-[90vh] ${currentStep === steps.length - 1 ? 'tokendance-surface' : ''}`}>
-        {/* 进度指示器 */}
-        <div className="flex shrink-0 gap-2 px-5 pt-5 sm:px-6 md:px-8 md:pt-8">
-          {steps.map((_, idx) => (
-            <div
-              key={idx}
-              className={`flex-1 h-2 rounded-full transition-colors ${
-                idx <= currentStep
-                  ? (currentStep === steps.length - 1 ? 'bg-[var(--text-primary)]' : 'bg-[var(--accent)]')
-                  : 'bg-[var(--bg-secondary)]'
-              }`}
-            />
-          ))}
-        </div>
-
-        {/* 步骤内容 */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-5 sm:px-6 md:px-8">
-          <div className="text-center pb-6">
-          <div className={`mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-lg ${currentStep === steps.length - 1 ? 'tokendance-icon' : iconBackgroundClasses[step.iconTone]}`}>
-            {StepIcon === UserRound && watchaOAuthEnabled ? <WatchaLogo size={48} variant="rounded" /> : <StepIcon size={32} strokeWidth={1.8} aria-hidden="true" />}
+    <div className={styles.sheetScrim}>
+      <div role="dialog" aria-modal="true" aria-labelledby="onboarding-title" onKeyDown={handleSheetKeyDown} className={`mac-dialog ${styles.sheetCard} flex flex-col ${currentStep === steps.length - 1 && tokenDanceEnabled ? 'tokendance-surface' : ''}`}>
+        <header className={`mac-glass ${styles.sheetHeader} px-5 py-4 sm:px-7`}>
+          <div className="mb-2 flex items-center justify-between gap-3 text-xs">
+            <strong>{lang === 'zh' ? '使用引导' : 'Guide'}</strong>
+            <span className="tabular-nums text-[var(--text-secondary)]">
+              {lang === 'zh' ? `${currentStep + 1} / ${steps.length}` : `Step ${currentStep + 1} of ${steps.length}`}
+            </span>
           </div>
-          <h2 id="onboarding-title" className="text-2xl font-bold mb-3">{step.title}</h2>
-          <p className="text-[var(--text-secondary)] mb-6">{step.description}</p>
-
-          {/* 提示列表 */}
-          <div className="space-y-2 border-y border-[var(--border)] py-4 text-left">
-            {step.tips.map((tip, idx) => (
-              <div key={idx} className="flex items-start gap-2.5">
-                <Check size={17} strokeWidth={2.5} className={`mt-1 shrink-0 ${currentStep === steps.length - 1 ? 'text-[var(--text-primary)]' : 'text-[var(--accent)]'}`} aria-hidden="true" />
-                <HighlightedTip tip={tip} tokenDanceStep={currentStep === steps.length - 1} />
-              </div>
-            ))}
+          <div className={styles.sheetProgress} aria-hidden="true">
+            <span className={styles.sheetProgressFill} style={{ '--onboarding-progress': (currentStep + 1) / steps.length } as CSSProperties} />
           </div>
+        </header>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7 sm:py-6" ref={bodyRef}>
+          <div className={styles.sheetStep} key={currentStep}>
+            <div className={`${styles.sheetIcon} ${currentStep === steps.length - 1 && tokenDanceEnabled ? 'tokendance-icon' : iconBackgroundClasses[step.iconTone]}`}>
+              {StepIcon === UserRound && watchaOAuthEnabled ? <WatchaLogo size={42} variant="rounded" /> : <StepIcon size={27} strokeWidth={1.8} aria-hidden="true" />}
+            </div>
+            <h2 id="onboarding-title" className="mb-2 text-2xl font-bold" tabIndex={-1} ref={titleRef}>{step.title}</h2>
+            <p className="mb-4 text-sm leading-6 text-[var(--text-secondary)]">{step.description}</p>
+            <ul className="space-y-2 border-t border-[var(--border)] pt-4">
+              {step.tips.map(tip => (
+                <li key={tip.text} className="flex items-start gap-2.5">
+                  <Check size={16} strokeWidth={2.5} className={`mt-1 shrink-0 ${currentStep === steps.length - 1 && tokenDanceEnabled ? 'text-[var(--text-primary)]' : 'text-[var(--accent)]'}`} aria-hidden="true" />
+                  <HighlightedTip tip={tip} tokenDanceStep={currentStep === steps.length - 1 && tokenDanceEnabled} />
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
 
-        {/* 按钮 */}
-        <div className="shrink-0 px-5 pb-5 sm:px-6 md:px-8 md:pb-8">
-          <div className="flex flex-col-reverse gap-3 sm:flex-row">
+        <footer className={`mac-glass ${styles.sheetFooter} grid grid-cols-2 gap-2 px-5 py-3 sm:flex sm:items-center sm:px-7`}>
           {currentStep > 0 && (
-            <button
-              type="button"
-              onClick={handlePrevious}
-              className="btn-secondary flex-1"
-            >
-              <ArrowLeft size={17} aria-hidden="true" />
+            <button type="button" onClick={handlePrevious} className="btn-secondary min-h-11 justify-center">
+              <ArrowLeft size={16} aria-hidden="true" />
               {lang === 'zh' ? '上一步' : 'Previous'}
             </button>
           )}
-          <button
-            onClick={handleSkip}
-            className="btn-secondary flex-1"
-          >
+          <button type="button" onClick={handleSkip} className="btn-secondary min-h-11 justify-center sm:ml-auto">
             {lang === 'zh' ? '跳过' : 'Skip'}
           </button>
-          <button
-            onClick={handleNext}
-            className="btn-primary flex flex-1 items-center justify-center gap-2"
-          >
+          <button type="button" onClick={handleNext} className={`btn-primary min-h-11 justify-center ${currentStep > 0 ? 'col-span-2' : ''}`}>
             {currentStep < steps.length - 1
               ? (lang === 'zh' ? '下一步' : 'Next')
-              : !accountAiConfigured
+              : !accountAiConfigured && tokenDanceEnabled
                 ? (lang === 'zh' ? '配置 TokenDance' : 'Configure TokenDance')
-                : (lang === 'zh' ? '开始使用' : 'Get Started')
-            }
-            <ArrowRight size={17} aria-hidden="true" />
+                : (lang === 'zh' ? '开始使用' : 'Get Started')}
+            <ArrowRight size={16} aria-hidden="true" />
           </button>
-          </div>
-
-          {/* 进度文字 */}
-          <div className="mt-4 text-center text-sm text-[var(--text-secondary)]">
-            {lang === 'zh'
-              ? `${currentStep + 1} / ${steps.length}`
-              : `Step ${currentStep + 1} of ${steps.length}`
-            }
-          </div>
-        </div>
+        </footer>
       </div>
     </div>
   )

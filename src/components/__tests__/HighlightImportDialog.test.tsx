@@ -4,6 +4,9 @@ import 'openai/shims/node'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import HighlightImportDialog from '../HighlightImportDialog'
 import * as store from '@/lib/store'
+import { fetchWeReadBooks, fetchWeReadBookHighlights } from '@/lib/weread'
+
+jest.mock('@/lib/weread', () => ({ fetchWeReadBooks: jest.fn(), fetchWeReadBookHighlights: jest.fn() }))
 
 jest.mock('@/lib/store', () => ({
   __esModule: true,
@@ -221,5 +224,57 @@ describe('HighlightImportDialog book association', () => {
 
     expect(screen.getByLabelText('关联书籍')).toHaveValue(currentBook.id)
     expect(screen.getByRole('status')).toHaveTextContent('将自动关联到《当前阅读书》')
+  })
+})
+
+describe('WeChat Reading official import', () => {
+  const candidate = { externalId: 'wr-book', title: '人类简史', author: '尤瓦尔·赫拉利', highlightCount: 2, highlights: [] }
+
+  it('loads a selected book, previews its highlights and thoughts, and imports through the existing save path', async () => {
+    jest.mocked(fetchWeReadBooks).mockResolvedValue([candidate])
+    jest.mocked(fetchWeReadBookHighlights).mockResolvedValue({ ...candidate, highlights: [
+      { quote: '虚构故事让智人得以大规模协作。', chapterTitle: '认知革命' },
+      { note: '我想进一步理解协作的边界。', chapterTitle: '认知革命' }
+    ] })
+    mockGetBooks.mockReturnValue([existingBook])
+    mockGetBook.mockReturnValue(existingBook)
+    renderDialog()
+    fireEvent.change(screen.getByLabelText('微信读书 API Key'), { target: { value: 'wrk-test-key' } })
+    fireEvent.click(screen.getByRole('button', { name: '读取我的微信读书笔记' }))
+    await screen.findByRole('button', { name: /人类简史.*2 条划线/ })
+    expect(fetchWeReadBookHighlights).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /人类简史.*2 条划线/ }))
+    await screen.findByText('笔记预览 · 前 2 条，共 2 条')
+    expect(screen.getByText('我想进一步理解协作的边界。')).toBeInTheDocument()
+    expect(screen.getByLabelText('关联书籍')).toHaveValue(existingBook.id)
+    fireEvent.click(screen.getByRole('button', { name: '导入 2 条' }))
+    await waitFor(() => expect(mockUpdateBook).toHaveBeenCalledWith(existingBook.id, expect.objectContaining({
+      noteRecords: expect.arrayContaining([expect.objectContaining({ source: 'import', quote: '虚构故事让智人得以大规模协作。' })])
+    })))
+  })
+
+  it('reports read failures without saving notes', async () => {
+    jest.mocked(fetchWeReadBooks).mockRejectedValue(new Error('微信读书 API Key 无效或已过期。'))
+    renderDialog()
+    fireEvent.change(screen.getByLabelText('微信读书 API Key'), { target: { value: 'wrk-test-key' } })
+    fireEvent.click(screen.getByRole('button', { name: '读取我的微信读书笔记' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('微信读书 API Key 无效或已过期。')
+    expect(mockAddBook).not.toHaveBeenCalled()
+    expect(mockUpdateBook).not.toHaveBeenCalled()
+  })
+
+  it('aborts an old credential request and ignores its later result', async () => {
+    let resolveBooks!: (value: typeof candidate[]) => void
+    jest.mocked(fetchWeReadBooks).mockImplementation(() => new Promise(resolve => { resolveBooks = resolve }))
+    renderDialog()
+    const key = screen.getByLabelText('微信读书 API Key')
+    fireEvent.change(key, { target: { value: 'wrk-first' } })
+    fireEvent.click(screen.getByRole('button', { name: '读取我的微信读书笔记' }))
+    const signal = jest.mocked(fetchWeReadBooks).mock.calls[0][0].signal
+    fireEvent.change(key, { target: { value: 'wrk-second' } })
+    expect(signal?.aborted).toBe(true)
+    resolveBooks([candidate])
+    await waitFor(() => expect(screen.queryByRole('button', { name: /人类简史.*2 条划线/ })).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: '读取我的微信读书笔记' })).toBeEnabled()
   })
 })

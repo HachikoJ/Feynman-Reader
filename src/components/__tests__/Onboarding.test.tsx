@@ -43,9 +43,9 @@ describe('Onboarding implemented-feature copy', () => {
 
     next()
     expect(screen.getByText('需要 AI 时，配置 TokenDance')).toBeInTheDocument()
-    expect(screen.getByText('最高约省 20%').tagName).toBe('STRONG')
-    expect(screen.getByText('限时优惠').tagName).toBe('STRONG')
-    expect(screen.getByText('官方实时标准及后续通知').tagName).toBe('STRONG')
+    expect(screen.getByText('由你的 TokenDance 账户承担').tagName).toBe('STRONG')
+    expect(screen.getByText('导入资料、阅读原文和整理笔记').tagName).toBe('STRONG')
+    expect(screen.getByText('实时价目和账户账单').tagName).toBe('STRONG')
   })
 
   it('offers API configuration after the tour for users without AI setup', () => {
@@ -73,6 +73,7 @@ describe('Onboarding implemented-feature copy', () => {
 
     expect(screen.getByText('TokenDance 已连接')).toBeInTheDocument()
     expect(screen.getByText('已加密保存')).toBeInTheDocument()
+    expect(screen.getByText('由你的 TokenDance 账户承担')).toBeInTheDocument()
     expect(screen.queryByText('填写 TokenDance API Key')).not.toBeInTheDocument()
   })
 })

@@ -96,7 +96,7 @@ export default function UndoRedoControls({ lang }: Props) {
   }
 
   return (
-    <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-2">
+    <div className="mac-undo-controls fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-2">
       {(canUndo || canRedo) && (
       <div className="flex items-center gap-2 bg-[var(--bg-card)] border border-[var(--border)] rounded-2xl shadow-xl p-2">
         {/* 撤销按钮 */}

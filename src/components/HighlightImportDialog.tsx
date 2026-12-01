@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Language } from '@/lib/i18n'
 import { logger } from '@/lib/logger'
 import {
@@ -22,7 +22,10 @@ import {
 } from '@/lib/importAdapters'
 import { addBook, flushPendingStoreWrites, getBook, getBooks, reloadBookFromPersistence, updateBook } from '@/lib/store'
 import { MAX_NOTE_LENGTH } from '@/lib/dataLimits'
+import { fetchWeReadBooks, fetchWeReadBookHighlights } from '@/lib/weread'
 import AppIcon from './AppIcon'
+import { keepTaskDialogFocus, useTaskDialogFocus } from './useTaskDialogFocus'
+import overlayStyles from './ReaderTaskOverlay.module.css'
 import { useAccountAccess } from './AuthGuard'
 
 interface Props {
@@ -35,7 +38,7 @@ interface Props {
 
 type ImportTab = 'api' | 'text' | 'platforms'
 
-type SourceKind = 'readwise' | 'zotero' | 'export'
+type SourceKind = 'weread' | 'readwise' | 'zotero' | 'export'
 
 const MAX_EXPORT_FILE_BYTES = 5 * 1024 * 1024
 
@@ -85,6 +88,8 @@ function zhBookTitle(value: string): string {
 
 export default function HighlightImportDialog({ lang, targetBookId, onImported, onClose }: Props) {
   const { isAuthenticated, requestLogin } = useAccountAccess()
+  const id = useId()
+  const dialogRef = useRef<HTMLDivElement>(null)
   const [tab, setTab] = useState<ImportTab>('api')
   const [books, setBooks] = useState(() => getBooks())
   const [targetId, setTargetId] = useState(targetBookId || '')
@@ -96,6 +101,11 @@ export default function HighlightImportDialog({ lang, targetBookId, onImported, 
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [importing, setImporting] = useState(false)
+
+  const [weReadKey, setWeReadKey] = useState('')
+  const [weReadBooks, setWeReadBooks] = useState<ImportBookCandidate[]>([])
+  const [weReadLoading, setWeReadLoading] = useState<'books' | 'highlights' | null>(null)
+  const weReadAbortRef = useRef<AbortController | null>(null)
 
   // Readwise
   const [readwiseToken, setReadwiseToken] = useState('')
@@ -119,8 +129,18 @@ export default function HighlightImportDialog({ lang, targetBookId, onImported, 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importInFlightRef = useRef(false)
 
+  const handleClose = () => {
+    if (importInFlightRef.current) return
+    abortRef.current?.abort()
+    weReadAbortRef.current?.abort()
+    onClose()
+  }
+
+  useTaskDialogFocus(dialogRef)
+
   useEffect(() => () => {
     abortRef.current?.abort()
+    weReadAbortRef.current?.abort()
   }, [])
 
   const targetBook = useMemo(() => books.find(book => book.id === targetId), [books, targetId])
@@ -160,6 +180,45 @@ export default function HighlightImportDialog({ lang, targetBookId, onImported, 
     }
     logger.error('Highlight import failed:', value)
     setError(value instanceof Error && value.message ? value.message : fallback)
+  }
+
+  const handleWeRead = async (candidate?: ImportBookCandidate) => {
+    if (weReadLoading || importing) return
+    if (!isAuthenticated) {
+      requestLogin(lang === 'zh' ? '登录后可读取微信读书笔记并导入自己的书架。' : 'Sign in to read your WeChat Reading notes and import them into your library.')
+      return
+    }
+    setError(null)
+    setNotice(null)
+    weReadAbortRef.current?.abort()
+    const controller = new AbortController()
+    weReadAbortRef.current = controller
+    setWeReadLoading(candidate ? 'highlights' : 'books')
+    try {
+      if (candidate) {
+        const result = await fetchWeReadBookHighlights({ apiKey: weReadKey, book: candidate, signal: controller.signal })
+        if (controller.signal.aborted) return
+        if (!result.highlights.length) {
+          setNotice(lang === 'zh' ? '这本书暂无可导入的划线或想法。' : 'This book has no highlights or thoughts to import.')
+          return
+        }
+        selectCandidate(result, 'weread', result.title)
+      } else {
+        const result = await fetchWeReadBooks({ apiKey: weReadKey, signal: controller.signal })
+        if (controller.signal.aborted) return
+        setWeReadBooks(result)
+        setNotice(lang === 'zh'
+          ? (result.length ? `已读取 ${result.length} 本有笔记的书，选择一本查看划线和想法。` : '微信读书中暂无有划线或想法的书籍。')
+          : (result.length ? `Found ${result.length} books with notes. Choose one to load its highlights and thoughts.` : 'No books with highlights or thoughts were found in WeChat Reading.'))
+      }
+    } catch (loadError) {
+      if (!controller.signal.aborted) handleError(loadError, lang === 'zh' ? '微信读书读取失败，请稍后重试。' : 'Reading WeChat Reading failed. Please try again.')
+    } finally {
+      if (weReadAbortRef.current === controller) {
+        weReadAbortRef.current = null
+        setWeReadLoading(null)
+      }
+    }
   }
 
   const handleLoadReadwise = async () => {
@@ -392,36 +451,61 @@ export default function HighlightImportDialog({ lang, targetBookId, onImported, 
   ]
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content product-dialog max-h-[calc(100dvh-32px)]" onClick={event => event.stopPropagation()}>
+    <div className={`modal-overlay ${overlayStyles.backdrop}`} onClick={handleClose}>
+      <div
+        ref={dialogRef}
+        className={`modal-content product-dialog ${overlayStyles.dialog}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={`${id}-title`}
+        aria-describedby={`${id}-description`}
+        tabIndex={-1}
+        onClick={event => event.stopPropagation()}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+            event.stopPropagation()
+            handleClose()
+          }
+          keepTaskDialogFocus(event)
+        }}
+      >
         <div className="product-dialog-header">
           <div className="product-dialog-title">
             <span className="product-dialog-title-icon"><AppIcon name="note" size={19} /></span>
             <div>
-              <h2>{lang === 'zh' ? '导入笔记' : 'Import notes'}</h2>
-              <p>{lang === 'zh'
+              <h2 id={`${id}-title`}>{lang === 'zh' ? '导入笔记' : 'Import notes'}</h2>
+              <p id={`${id}-description`}>{lang === 'zh'
                 ? '把其他阅读器里的划线和笔记导入书架，与站内阅读一起用于费曼练习'
                 : 'Bring highlights and notes from other readers into your library for Feynman practice'}</p>
             </div>
           </div>
-          <button type="button" onClick={onClose} disabled={importing} className="icon-button shrink-0" aria-label={lang === 'zh' ? '关闭导入窗口' : 'Close import dialog'}>
+          <button type="button" onClick={handleClose} disabled={importing} className="icon-button shrink-0" aria-label={lang === 'zh' ? '关闭导入窗口' : 'Close import dialog'}>
             <AppIcon name="close" size={20} />
           </button>
         </div>
 
         <div className="product-dialog-body">
-          <div className="mb-4 flex gap-1 rounded-lg bg-[var(--bg-secondary)] p-1">
+          <div
+            className={overlayStyles.methodSwitch}
+            style={{ '--import-tab-index': tabs.findIndex(item => item.key === tab) } as CSSProperties}
+            role="group"
+            aria-label={lang === 'zh' ? '导入方式' : 'Import method'}
+          >
             {tabs.map(item => (
               <button
                 key={item.key}
                 type="button"
-                onClick={() => setTab(item.key)}
-                className={`flex min-h-10 flex-1 items-center justify-center gap-2 rounded-md px-3 text-sm font-medium transition-colors ${
-                  tab === item.key ? 'bg-[var(--bg-card)] text-[var(--accent)] shadow-sm' : 'text-[var(--text-secondary)]'
-                }`}
+                onClick={() => {
+                  weReadAbortRef.current?.abort()
+                  weReadAbortRef.current = null
+                  setWeReadLoading(null)
+                  setTab(item.key)
+                }}
+                aria-pressed={tab === item.key}
+                className={overlayStyles.methodButton}
               >
                 <AppIcon name={item.icon} size={16} />
-                <span className="truncate">{item.label}</span>
+                <span>{item.label}</span>
               </button>
             ))}
           </div>
@@ -430,8 +514,59 @@ export default function HighlightImportDialog({ lang, targetBookId, onImported, 
             <div className="space-y-4">
               <div className="product-dialog-callout rounded-lg p-3 text-xs leading-5">
                 {lang === 'zh'
-                  ? '只接入官方开放的接口：Readwise 与 Zotero 均提供个人开发者可用的官方 API，令牌只保存在当前浏览器，不会上传到本平台服务器。微信读书、Kindle、Apple Books 等没有开放接口的平台请使用「导入文本」。'
-                  : 'Only official APIs are used: Readwise and Zotero both offer developer APIs for individuals. Tokens stay in this browser and are never uploaded to this service. Platforms without an open API (WeChat Reading, Kindle, Apple Books) use “Import text”.'}
+                  ? '支持微信读书、Readwise 与 Zotero 官方 API。也可通过「导入文本」粘贴或上传其他阅读器导出的笔记。'
+                  : 'Connect through official WeChat Reading, Readwise, and Zotero APIs, or use “Import text” for notes exported from other readers.'}
+              </div>
+
+              <div className="product-dialog-section">
+                <label htmlFor="weread-api-key" className="product-dialog-label">{lang === 'zh' ? '微信读书 API Key' : 'WeChat Reading API key'}</label>
+                <p className="mb-2 text-xs leading-5 text-[var(--text-secondary)]">{lang === 'zh'
+                  ? '读取你自己的划线和想法，按书籍预览后导入。Key 仅在本次窗口使用，经本站服务器转发到微信读书官方接口。'
+                  : 'Read your own highlights and thoughts, then preview a book before importing. The key is used for this dialog only and forwarded through this server to the official API.'}</p>
+                <a href="https://weread.qq.com/r/weread-skills" target="_blank" rel="noopener noreferrer" className="mb-3 inline-flex min-h-11 items-center gap-1 text-sm text-[var(--accent)]">
+                  {lang === 'zh' ? '获取微信读书官方 API Key' : 'Get an official WeChat Reading API key'}
+                  <AppIcon name="externalLink" size={14} />
+                </a>
+                <input
+                  id="weread-api-key"
+                  type="password"
+                  value={weReadKey}
+                  onChange={event => {
+                    weReadAbortRef.current?.abort()
+                    weReadAbortRef.current = null
+                    setWeReadLoading(null)
+                    setWeReadKey(event.target.value)
+                    setWeReadBooks([])
+                    setError(null)
+                    setNotice(null)
+                    if (sourceKind === 'weread') resetPending()
+                  }}
+                  disabled={importing}
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={512}
+                  placeholder="wrk-…"
+                  className="input-field min-h-11 w-full"
+                />
+                <button type="button" onClick={() => void handleWeRead()} disabled={Boolean(weReadLoading) || importing || !weReadKey.trim()} className="btn-secondary product-dialog-action mt-3 min-h-11 disabled:opacity-50">
+                  <AppIcon name="refresh" size={16} />
+                  {weReadLoading === 'books' ? (lang === 'zh' ? '正在读取书籍…' : 'Loading books…') : (lang === 'zh' ? '读取我的微信读书笔记' : 'Load my WeChat Reading notes')}
+                </button>
+                {weReadLoading === 'highlights' && <p role="status" className="mt-2 text-sm text-[var(--text-secondary)]">{lang === 'zh' ? '正在读取本书划线和想法…' : 'Loading this book’s highlights and thoughts…'}</p>}
+                {weReadBooks.length > 0 && (
+                  <div className="mt-3 max-h-56 space-y-2 overflow-y-auto">
+                    {weReadBooks.map(candidate => (
+                      <button key={candidate.externalId} type="button" onClick={() => void handleWeRead(candidate)} disabled={Boolean(weReadLoading) || importing} className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border border-[var(--border)] px-3 py-2 text-left text-sm hover:border-[var(--accent)] disabled:opacity-50">
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium">{candidate.title}</span>
+                          <span className="block truncate text-xs text-[var(--text-secondary)]">{[candidate.author, lang === 'zh' ? `${candidate.highlightCount || 0} 条划线 / 想法` : `${candidate.highlightCount || 0} highlights / thoughts`].filter(Boolean).join(' · ')}</span>
+                        </span>
+                        <AppIcon name="chevronRight" size={16} />
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <p className="mt-2 text-xs leading-5 text-[var(--text-secondary)]">{lang === 'zh' ? '微信读书 Key 用于读取笔记，AI 练习使用你自行配置的 TokenDance。' : 'The WeChat Reading key reads notes. AI practice uses your own TokenDance configuration.'}</p>
               </div>
 
               <div className="product-dialog-section">
@@ -587,7 +722,9 @@ export default function HighlightImportDialog({ lang, targetBookId, onImported, 
                         <span className="font-medium text-[var(--text-primary)]">
                           {lang === 'zh' ? '导出步骤：' : 'Export steps: '}
                         </span>
-                        {lang === 'zh' ? selectedTextSource.guideZh : selectedTextSource.guideEn}
+                        {textFormat === 'wechat'
+                          ? (lang === 'zh' ? '在微信读书复制或导出自己的笔记，保留书名、章节与划线内容，然后粘贴到下方或选择笔记文件。' : 'Copy or export your own notes from WeChat Reading, keeping the book title, chapters, and highlights. Paste them below or choose the exported file.')
+                          : (lang === 'zh' ? selectedTextSource.guideZh : selectedTextSource.guideEn)}
                       </p>
                     ) : null}
                     {selectedTextSource.officialUrl && (
@@ -656,8 +793,8 @@ export default function HighlightImportDialog({ lang, targetBookId, onImported, 
 
               <div className="product-dialog-callout rounded-lg p-3 text-xs leading-5">
                 {lang === 'zh'
-                  ? '导入的笔记只用于你自己的学习与 AI 核对。带有账号 Cookie、模拟登录或逆向抓取的第三方工具不符合平台条款，本项目不会接入；各平台的官方导出方式见「平台支持说明」。'
-                  : 'Imported notes are used only for your own study and AI verification. Tools that rely on cookies, scripted logins, or scraping violate platform terms and are not supported. See “Platform support” for each official export path.'}
+                  ? '确认书名、章节和笔记预览后，再保存到自己的书架。AI 练习使用你自行配置的 TokenDance。'
+                  : 'Check the book title, chapters, and note preview before saving to your library. AI practice uses your own TokenDance configuration.'}
               </div>
               {textBooks.length > 1 && (
                 <div className="product-dialog-section">
@@ -688,8 +825,8 @@ export default function HighlightImportDialog({ lang, targetBookId, onImported, 
             <div className="space-y-4">
               <div className="product-dialog-callout rounded-lg p-3 text-xs leading-5">
                 {lang === 'zh'
-                  ? '接入原则：只使用平台官方提供的能力。开放官方 API 的直接读取（令牌只保存在当前浏览器）；只有官方导出的，按下面的步骤导出后导入。没有官方途径的平台一律不接入。'
-                  : 'Only official capabilities are used. Platforms with an official API are read directly (tokens stay in this browser); platforms with exports only are imported following the steps below. Platforms without an official path are not integrated.'}
+                  ? '使用各平台官方 API 或导出的笔记。微信读书 Key 仅在本次窗口使用，经本站转发到官方接口；Readwise 与 Zotero 令牌在当前浏览器中使用。'
+                  : 'Use official platform APIs or exported notes. The WeChat Reading key is used for this dialog and forwarded through this server to its official API; Readwise and Zotero tokens are used in this browser.'}
               </div>
 
               {PLATFORM_CAPABILITY_GROUP_ORDER.map(kind => {
@@ -751,7 +888,7 @@ export default function HighlightImportDialog({ lang, targetBookId, onImported, 
           )}
 
           {error && (
-            <div role="alert" className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-500">
+            <div role="alert" className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-700 dark:text-red-300">
               {error}
             </div>
           )}
@@ -764,13 +901,27 @@ export default function HighlightImportDialog({ lang, targetBookId, onImported, 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-secondary)] px-3 py-2 text-xs text-[var(--text-secondary)]">
               <span className="min-w-0 truncate">
                 {lang === 'zh'
-                  ? `待导入来源：${sourceKind === 'readwise' ? 'Readwise' : sourceKind === 'zotero' ? 'Zotero' : '官方导出'} · ${sourceLabel}`
-                  : `Pending source: ${sourceKind === 'readwise' ? 'Readwise' : sourceKind === 'zotero' ? 'Zotero' : 'Official export'} · ${sourceLabel}`}
+                  ? `待导入来源：${sourceKind === 'weread' ? '微信读书' : sourceKind === 'readwise' ? 'Readwise' : sourceKind === 'zotero' ? 'Zotero' : '官方导出'} · ${sourceLabel}`
+                  : `Pending source: ${sourceKind === 'weread' ? 'WeChat Reading' : sourceKind === 'readwise' ? 'Readwise' : sourceKind === 'zotero' ? 'Zotero' : 'Official export'} · ${sourceLabel}`}
               </span>
               <span className="shrink-0">
                 {lang === 'zh' ? `${pending.length} 条划线 / 笔记` : `${pending.length} highlights/notes`}
               </span>
             </div>
+          )}
+          {pending.length > 0 && tab !== 'platforms' && (
+            <details open className="mt-4 border-t border-[var(--border)] pt-3">
+              <summary className="cursor-pointer text-sm font-medium">{lang === 'zh' ? `笔记预览 · 前 ${Math.min(3, pending.length)} 条，共 ${pending.length} 条` : `Preview · first ${Math.min(3, pending.length)} of ${pending.length} notes`}</summary>
+              <div className="mt-3 space-y-3">
+                {pending.slice(0, 3).map((highlight, index) => (
+                  <div key={index} className={`${overlayStyles.practiceSource} text-sm leading-6`}>
+                    {highlight.chapterTitle && <p className="text-xs text-[var(--text-secondary)]">{highlight.chapterTitle}</p>}
+                    {highlight.quote && <blockquote className="max-h-28 overflow-y-auto whitespace-pre-wrap border-l-2 border-[var(--accent)] pl-3">{highlight.quote}</blockquote>}
+                    {highlight.note && <p className="mt-1 max-h-28 overflow-y-auto whitespace-pre-wrap text-[var(--text-secondary)]">{highlight.note}</p>}
+                  </div>
+                ))}
+              </div>
+            </details>
           )}
         </div>
 
@@ -819,14 +970,14 @@ export default function HighlightImportDialog({ lang, targetBookId, onImported, 
               </div>
             )}
           </div>
-          <button type="button" onClick={onClose} disabled={importing} className="btn-secondary disabled:cursor-not-allowed disabled:opacity-50">
+          <button type="button" onClick={handleClose} disabled={importing} className="btn-secondary disabled:cursor-not-allowed disabled:opacity-50">
             {lang === 'zh' ? '关闭' : 'Close'}
           </button>
           {tab !== 'platforms' && (
             <button
               type="button"
               onClick={handleImport}
-              disabled={importing || pending.length === 0 || (!targetBook && !bookTitle.trim())}
+              disabled={importing || parsing || Boolean(weReadLoading) || pending.length === 0 || (!targetBook && !bookTitle.trim())}
               className="btn-primary items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <AppIcon name="check" size={17} />

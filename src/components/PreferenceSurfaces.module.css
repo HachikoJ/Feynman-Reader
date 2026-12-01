@@ -1,0 +1,409 @@
+.settingsPage {
+  inline-size: min(100%, 880px);
+  margin-inline: auto;
+}
+
+.pageTitle {
+  font-size: clamp(1.85rem, 3.2vw, 2.65rem);
+  font-weight: 730;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.sectionTitle {
+  margin: 0 0 0.65rem;
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+
+.settingsGroups {
+  display: grid;
+  gap: clamp(1.25rem, 3vw, 1.75rem);
+}
+
+.preferenceRows {
+  padding-inline: 0.85rem;
+}
+
+.preferenceRows > * + * {
+  border-top: 1px solid var(--border);
+}
+
+.preferenceRow {
+  display: flex;
+  min-height: 52px;
+  align-items: center;
+  justify-content: space-between;
+  text-align: start;
+  gap: 0.75rem;
+  padding-block: 0.45rem;
+}
+
+.preferenceRow b,
+.rowLabel {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 590;
+}
+
+.preferenceRow small {
+  display: block;
+  margin-top: 0.16rem;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+
+.rowControl {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.38rem;
+  min-height: 44px;
+  padding-inline: 0.75rem;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 590;
+  white-space: nowrap;
+}
+
+.rowControl > svg {
+  color: var(--accent);
+}
+
+.rowControl:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.rowAction {
+  transition: background-color var(--mac-fast, 130ms ease), color var(--mac-fast, 130ms ease);
+}
+
+.rowAction:hover {
+  color: var(--text-primary);
+  background-color: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.rangeControl {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.rangeControl input {
+  width: clamp(4.5rem, 24vw, 9rem);
+  height: 44px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.rangeControl output {
+  min-width: 4.5ch;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.preferenceExtras {
+  padding-block: 0.6rem;
+}
+
+.activatedPanel {
+  animation: preference-enter var(--mac-normal, 260ms cubic-bezier(0.2, 0.82, 0.28, 1)) both;
+}
+
+@keyframes preference-enter {
+  from { opacity: 0.65; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+.route {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background-color: var(--bg-primary);
+}
+
+.backControl {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 0.5rem;
+  padding-inline: 0.75rem;
+  border-radius: 999px;
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  font-weight: 590;
+}
+
+.login {
+  margin-inline: auto;
+  padding: clamp(1rem, 5vw, 3rem) 1rem;
+  width: min(100%, 460px);
+}
+
+.loginPanel {
+  padding: clamp(1.25rem, 5vw, 2rem);
+  margin-top: 0.875rem;
+}
+
+.loginIcon {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 1rem;
+  place-items: center;
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--accent) 11%, var(--bg-card));
+  color: var(--accent);
+}
+
+.loginSwitch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  position: relative;
+  isolation: isolate;
+  gap: 0.25rem;
+  margin-top: 1.25rem;
+  padding: 0.25rem;
+  border-radius: 999px;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border);
+}
+
+.loginSwitch::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0.25rem auto 0.25rem 0.25rem;
+  width: calc(50% - 0.375rem);
+  background: var(--mac-opaque, var(--bg-card));
+  border-radius: 999px;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--text-primary) 16%, transparent);
+  transition: transform var(--mac-normal, 260ms ease);
+}
+
+.loginSwitch[data-register="true"]::before {
+  transform: translateX(calc(100% + 0.25rem));
+}
+
+.loginOption {
+  min-height: 44px;
+  min-width: 0;
+  border-radius: 999px;
+  padding: 0.35rem;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+  font-weight: 520;
+}
+
+.loginOption[aria-pressed="true"] {
+  font-weight: 660;
+  color: var(--text-primary);
+}
+
+.loginStatusTitle {
+  color: color-mix(in srgb, var(--warning) 30%, var(--text-primary));
+}
+
+.accountWindow {
+  display: flex;
+  flex-flow: column nowrap;
+  margin-inline: auto;
+  min-height: 100dvh;
+  max-width: 1480px;
+}
+
+.accountHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.625rem clamp(1rem, 3vw, 1.5rem);
+  border-bottom: 1px solid var(--border);
+}
+
+.accountLayout {
+  min-width: 0;
+  flex: 1;
+}
+
+.accountNav {
+  min-width: 0;
+  padding: 0.625rem clamp(0.75rem, 2vw, 1.25rem);
+  border-bottom: 1px solid var(--border);
+  background-color: color-mix(in srgb, var(--accent) 5%, var(--bg-primary));
+}
+
+.accountTabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.25rem;
+}
+
+.accountTab {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0.35rem 0.625rem;
+  border-radius: 11px;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  font-weight: 540;
+  text-align: start;
+  transition: background-color var(--mac-fast, 130ms ease), color var(--mac-fast, 130ms ease);
+}
+
+.accountTab svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.accountTab:hover,
+.accountTab[aria-selected="true"] {
+  background-color: color-mix(in srgb, var(--accent) 12%, var(--bg-secondary));
+  color: var(--text-primary);
+}
+
+.accountTab[aria-selected="true"] {
+  font-weight: 680;
+}
+
+.accountPanel {
+  min-width: 0;
+  padding: clamp(1rem, 3vw, 1.625rem);
+}
+
+.accountPanel :global(.card) {
+  background-color: var(--mac-opaque, var(--bg-card));
+  backdrop-filter: none;
+  border-radius: 16px;
+  box-shadow: none;
+}
+
+.accountFooter {
+  padding: 0.75rem clamp(1rem, 3vw, 1.5rem);
+  border-top: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.privacyPage {
+  max-width: 840px;
+  margin-inline: auto;
+  padding: clamp(1rem, 4vw, 2.5rem) 1rem 2.5rem;
+}
+
+.privacyToolbar {
+  position: sticky;
+  z-index: 2;
+  top: 0.5rem;
+  width: fit-content;
+}
+
+.privacyHeader {
+  margin-block: 1.125rem 1.5rem;
+}
+
+.policyArticle {
+  padding: clamp(1rem, 4vw, 2rem);
+}
+
+.policySection + .policySection {
+  margin-top: 1.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.policySection h2 {
+  font-size: 1.125rem;
+  font-weight: 680;
+  margin-bottom: 0.65rem;
+}
+
+.sheetScrim {
+  position: fixed;
+  z-index: 50;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: color-mix(in srgb, #111827 40%, transparent);
+}
+
+.sheetCard {
+  max-height: min(88dvh, 720px);
+  width: min(100%, 44rem);
+  border-radius: 22px 22px 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+  overflow: hidden;
+}
+
+.sheetHeader,
+.sheetFooter {
+  position: relative;
+  flex-shrink: 0;
+  border-radius: 0;
+}
+
+.sheetHeader { border-bottom: 1px solid var(--border); }
+.sheetFooter { border-top: 1px solid var(--border); }
+
+.sheetStep {
+  animation: preference-enter var(--mac-normal, 260ms cubic-bezier(0.2, 0.82, 0.28, 1)) both;
+}
+
+.sheetProgress {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--bg-secondary);
+}
+
+.sheetProgressFill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transform: scaleX(var(--onboarding-progress));
+  transform-origin: left;
+  transition: transform var(--mac-normal, 260ms ease);
+}
+
+.sheetIcon {
+  display: grid;
+  width: 54px;
+  height: 54px;
+  place-items: center;
+  border-radius: 15px;
+  margin-bottom: 0.875rem;
+}
+
+@media (min-width: 420px) and (max-width: 767px) {
+  .accountTabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (min-width: 640px) {
+  .sheetScrim { align-items: center; padding: 1rem; }
+  .sheetCard { border-radius: 22px; padding-bottom: 0; }
+}
+
+@media (min-width: 768px) {
+  .accountHeader { position: sticky; z-index: 2; top: 0; }
+  .accountLayout { display: grid; grid-template-columns: 196px minmax(0, 1fr); }
+  .accountNav { border-bottom: 0; border-right: 1px solid var(--border); }
+  .accountTabs { position: sticky; top: 4.625rem; grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activatedPanel, .sheetStep { animation: none; }
+  .loginSwitch::before, .sheetProgressFill, .accountTab, .rowAction { transition: none; }
+}

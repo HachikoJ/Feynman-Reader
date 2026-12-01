@@ -1,7 +1,9 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { ArrowLeft } from 'lucide-react'
 import MarkdownRenderer from '@/components/MarkdownRenderer'
+import styles from '@/components/PreferenceSurfaces.module.css'
 import { Language } from '@/lib/i18n'
 import { initializeStore, getSettings } from '@/lib/store'
 import { privacyPolicyContent } from '@/lib/privacyPolicy'
@@ -37,26 +39,27 @@ export default function PrivacyPolicy() {
   }
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-12">
-      <div className="text-center mb-12">
-        <h1 className="text-4xl font-bold mb-4">{currentContent.title}</h1>
-        <p className="text-[var(--text-secondary)]">{currentContent.lastUpdated}</p>
-      </div>
-
-      <div className="space-y-8">
-        {currentContent.sections.map((section) => (
-          <section key={section.title} className="card p-6">
-            <h2 className="text-xl font-bold mb-4 text-[var(--accent)]">{section.title}</h2>
-            <MarkdownRenderer content={section.content} />
-          </section>
-        ))}
-      </div>
-
-      <div className="mt-12 text-center">
-        <button type="button" onClick={handleBack} className="btn-secondary">
+    <main className={`${styles.route} ${styles.privacyPage}`} lang={lang === 'zh' ? 'zh-CN' : 'en'}>
+      <div className={styles.privacyToolbar}>
+        <button type="button" onClick={handleBack} className={`mac-glass ${styles.backControl}`}>
+          <ArrowLeft size={16} aria-hidden="true" />
           {lang === 'zh' ? '返回' : 'Back'}
         </button>
       </div>
-    </div>
+
+      <header className={styles.privacyHeader}>
+        <h1 className={styles.pageTitle}>{currentContent.title}</h1>
+        <p className="mt-2 text-sm text-[var(--text-secondary)]">{currentContent.lastUpdated}</p>
+      </header>
+
+      <article className={`mac-surface ${styles.policyArticle} ${styles.activatedPanel}`}>
+        {currentContent.sections.map((section) => (
+          <section key={section.title} className={styles.policySection}>
+            <h2>{section.title}</h2>
+            <MarkdownRenderer content={section.content} />
+          </section>
+        ))}
+      </article>
+    </main>
   )
 }

@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { ArrowLeft, CircleX, ExternalLink, LogIn, RefreshCw, ShieldCheck, UserRound } from 'lucide-react'
 import { getAccount, isLocalAuthBypassEnabled, isWatchaOAuthEnabled, safeAccountReturnTo, tokendanceLoginHref, type AccountUser } from '@/lib/accountClient'
 import WatchaLogo from '@/components/WatchaLogo'
+import styles from '@/components/PreferenceSurfaces.module.css'
 
 export default function LoginPage() {
   const localOnlyMode = isLocalAuthBypassEnabled()
@@ -57,21 +58,21 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[var(--bg-primary)] px-4 py-8">
-      <section className="w-full max-w-md">
-        <Link href="/" className="mb-8 inline-flex min-h-11 items-center gap-2 text-sm text-[var(--accent)]">
+    <main className={styles.route}>
+      <section className={styles.login} aria-labelledby="login-title">
+        <Link href="/" className={`mac-glass ${styles.backControl}`}>
           <ArrowLeft size={16} aria-hidden="true" />
           返回费曼读书助手
         </Link>
-        <div className="card p-6 sm:p-8">
-          <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--accent)]/10 text-[var(--accent)]">
+        <div className={`mac-surface ${styles.loginPanel} ${styles.activatedPanel}`}>
+          <div className={styles.loginIcon}>
             {(user ? Boolean(user.tokendanceSubject) : watchaEnabled && !localOnlyMode) ? <WatchaLogo size={48} variant="rounded" /> : <UserRound size={26} aria-hidden="true" />}
           </div>
-          <h1 className="text-2xl font-bold">登录费曼读书助手</h1>
+          <h1 id="login-title" className={styles.pageTitle}>登录费曼读书助手</h1>
           <p className="mt-3 text-sm leading-6 text-[var(--text-secondary)]">{localOnlyMode ? '当前使用本地数据模式。' : watchaEnabled ? '使用【观猹】登录，开始自己的阅读与练习，继续整理书架、笔记和学习记录。' : '使用用户名和密码注册或登录，开始自己的阅读与练习。'}</p>
           {oauthStatus === 'cancelled' && (
             <div className="mt-6 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4" role="status">
-              <div className="flex items-center gap-2 font-medium text-amber-700">
+              <div className={`${styles.loginStatusTitle} flex items-center gap-2 font-medium`}>
                 <CircleX size={18} aria-hidden="true" />
                 <span>已取消登录</span>
               </div>
@@ -80,7 +81,7 @@ export default function LoginPage() {
           )}
           {oauthStatus === 'error' && (
             <div className="mt-6 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4" role="alert">
-              <div className="flex items-center gap-2 font-medium text-amber-700">
+              <div className={`${styles.loginStatusTitle} flex items-center gap-2 font-medium`}>
                 <CircleX size={18} aria-hidden="true" />
                 <span>登录未完成</span>
               </div>
@@ -93,7 +94,7 @@ export default function LoginPage() {
             </div>
           ) : error ? (
             <div className="mt-6 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4" role="alert">
-              <p className="text-sm text-amber-700">{error}</p>
+              <p className={`${styles.loginStatusTitle} text-sm`}>{error}</p>
               <button type="button" onClick={() => window.location.reload()} className="btn-secondary mt-4 inline-flex min-h-11 items-center gap-2">
                 <RefreshCw size={16} aria-hidden="true" />重新检查
               </button>
@@ -119,9 +120,9 @@ export default function LoginPage() {
               </>
             ) : (
               <>
-              <div className="mt-6 grid grid-cols-2 gap-2" role="tablist" aria-label="登录方式">
-                <button type="button" className={`min-h-10 rounded-md border px-3 text-sm ${mode === 'password' ? 'border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]' : 'border-[var(--border)]'}`} onClick={() => setMode('password')}>账号登录</button>
-                <button type="button" className={`min-h-10 rounded-md border px-3 text-sm ${mode === 'register' ? 'border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]' : 'border-[var(--border)]'}`} onClick={() => setMode('register')}>注册账号</button>
+              <div className={styles.loginSwitch} data-register={mode === 'register'} role="group" aria-label="登录方式">
+                <button type="button" className={styles.loginOption} aria-pressed={mode === 'password'} onClick={() => setMode('password')}>账号登录</button>
+                <button type="button" className={styles.loginOption} aria-pressed={mode === 'register'} onClick={() => setMode('register')}>注册账号</button>
               </div>
               <form className="mt-4 space-y-3" onSubmit={submitPassword}>
                 <label className="block text-sm font-medium"><span className="mb-1.5 block text-[var(--text-primary)]">用户名</span><input required minLength={3} maxLength={32} value={username} onChange={event => setUsername(event.target.value)} autoComplete="username" placeholder="输入用户名" className="input-field min-h-11 w-full text-base" /></label>

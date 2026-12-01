@@ -5,9 +5,12 @@ import type { Book, HighlightColor, NoteRecord } from '@/lib/store'
 import type { Language } from '@/lib/i18n'
 import { MAX_BOOKMARKS_PER_BOOK, MAX_NOTE_TAG_LENGTH, MAX_NOTE_TAGS } from '@/lib/dataLimits'
 import { logger } from '@/lib/logger'
+import { getFocusableElements } from '@/lib/accessibility'
 import { updateReadingProgress } from '@/lib/readingProgress'
-import { openAssistantWithSelection } from '@/lib/assistantEvents'
+import { clampReaderFontSize, MIN_READER_FONT_SIZE, readReaderFontSize, storeReaderFontSize } from '@/lib/readingAppearance'
+import { openAssistantWithSelection, requestAssistantOpen } from '@/lib/assistantEvents'
 import { createSelectionSource } from '@/lib/selectionSources'
+import type { QuickPracticeSelection } from './QuickPractice'
 import {
   buildReaderSections,
   buildReaderToc,
@@ -36,6 +39,7 @@ import { scanMarkdownHeadings } from '@/lib/markdownSyntax'
 import AppIcon from './AppIcon'
 import HighlightColorPicker, { HIGHLIGHT_DOT_CLASSES } from './HighlightColorPicker'
 import MarkdownRenderer from './MarkdownRenderer'
+import styles from './ReadingWorkspace.module.css'
 
 export interface ReaderHighlightDraft {
   quote: string
@@ -91,6 +95,7 @@ interface Props {
   focusOffset?: number | null
   /** 阅读进度写入后的回调，用于同步书架与后续 AI 上下文。 */
   onProgressSaved?: () => void
+  onPracticeSelection?: (selection: QuickPracticeSelection) => void
 }
 
 type ReaderTheme = 'light' | 'paper' | 'dark'
@@ -98,12 +103,17 @@ type PanelTab = 'toc' | 'highlights' | 'bookmarks' | 'search'
 /** 划线面板的章节筛选：全部章节、未标注章节，或 book.chapters 的下标。 */
 type ChapterFilter = 'all' | 'none' | number
 
+interface PopoverAnchor {
+  top: number
+  bottom: number
+  center: number
+}
+
 interface SelectionState {
   text: string
   /** Exact character offset in book.documentContent for this DOM selection. */
   offset?: number
-  top: number
-  left: number
+  anchor: PopoverAnchor
 }
 
 interface Notice {
@@ -114,8 +124,7 @@ interface Notice {
 /** 正文里点开的划线编辑器。 */
 interface MarkEditorState {
   id: string
-  top: number
-  left: number
+  anchor: PopoverAnchor
   note: string
   color: HighlightColor
   tags: string[]
@@ -136,11 +145,8 @@ interface BookmarkEditState {
   color: HighlightColor
 }
 
-const FONT_SIZE_KEY = 'feynman-reader-font-size'
 const THEME_KEY = 'feynman-reader-theme'
 const HIGHLIGHT_COLOR_KEY = 'feynman-reader-highlight-color'
-const MIN_FONT_SIZE = 15
-const MAX_FONT_SIZE = 28
 const TOC_RENDER_LIMIT = 600
 const MAX_HIGHLIGHT_NOTE_CHARS = 2000
 const MAX_BOOKMARK_LABEL_CHARS = 200
@@ -185,24 +191,25 @@ function closestTextOffset(source: string, selected: string, approximateOffset: 
   return best
 }
 
-const THEME_CLASSES: Record<ReaderTheme, string> = {
-  light: 'bg-white text-slate-900',
-  paper: 'bg-[#f7f1e3] text-[#3a3226]',
-  dark: 'bg-[#15181d] text-slate-100'
+function popoverAnchor(rect: DOMRect): PopoverAnchor {
+  return { top: rect.top, bottom: rect.bottom, center: rect.left + rect.width / 2 }
 }
 
-const THEME_MUTED_CLASSES: Record<ReaderTheme, string> = {
-  light: 'text-slate-500',
-  paper: 'text-[#7a6a52]',
-  dark: 'text-slate-400'
-}
-
-function readStoredNumber(key: string, fallback: number, min: number, max: number): number {
-  if (typeof window === 'undefined') return fallback
-  const raw = window.localStorage.getItem(key)
-  const parsed = raw === null ? NaN : Number(raw)
-  if (!Number.isFinite(parsed)) return fallback
-  return Math.min(max, Math.max(min, Math.round(parsed)))
+function placeReaderPopover(element: HTMLElement, anchor: PopoverAnchor, toolbarBottom: number) {
+  const viewport = window.visualViewport
+  const viewportTop = viewport?.offsetTop ?? 0
+  const viewportLeft = viewport?.offsetLeft ?? 0
+  const viewportHeight = viewport?.height ?? window.innerHeight
+  const viewportWidth = viewport?.width ?? window.innerWidth
+  const inset = 8
+  const minTop = Math.max(viewportTop + inset, Math.min(toolbarBottom + inset, 144))
+  element.style.maxHeight = `${Math.min(viewportHeight * .65, viewportHeight + viewportTop - minTop - inset)}px`
+  const maxTop = Math.max(minTop, viewportTop + viewportHeight - element.offsetHeight - inset)
+  const above = anchor.top - element.offsetHeight - inset
+  const below = anchor.bottom + inset
+  const maxLeft = Math.max(viewportLeft + inset, viewportLeft + viewportWidth - element.offsetWidth - inset)
+  element.style.top = `${Math.max(minTop, Math.min(maxTop, above >= minTop ? above : below))}px`
+  element.style.left = `${Math.max(viewportLeft + inset, Math.min(maxLeft, anchor.center - element.offsetWidth / 2))}px`
 }
 
 function readStoredTheme(): ReaderTheme {
@@ -313,7 +320,8 @@ export default function BookReader({
   onDeleteBookmark,
   focusChapterIndex,
   focusOffset,
-  onProgressSaved
+  onProgressSaved,
+  onPracticeSelection
 }: Props) {
   const zh = lang === 'zh'
   const content = book.documentContent ?? ''
@@ -328,9 +336,10 @@ export default function BookReader({
   const flatTocItems = useMemo(() => flattenReaderToc(tocItems), [tocItems])
 
   const [sectionIndex, setSectionIndex] = useState(0)
-  const [fontSize, setFontSize] = useState(MIN_FONT_SIZE)
+  const [fontSize, setFontSize] = useState(MIN_READER_FONT_SIZE)
   const [theme, setTheme] = useState<ReaderTheme>('light')
   const [showPanel, setShowPanel] = useState(false)
+  const [compactPanel, setCompactPanel] = useState(false)
   const [panelTab, setPanelTab] = useState<PanelTab>('toc')
   const [selection, setSelection] = useState<SelectionState | null>(null)
   const [selectionColor, setSelectionColor] = useState<HighlightColor>(DEFAULT_HIGHLIGHT_COLOR)
@@ -354,7 +363,13 @@ export default function BookReader({
   /** 目录点击后待滚动到的全书标题偏移；跨分节时先切节，渲染出标题锚点后再滚动。 */
   const [pendingHeadingOffset, setPendingHeadingOffset] = useState<number | null>(null)
 
-  const articleRef = useRef<HTMLDivElement>(null)
+  const articleRef = useRef<HTMLElement>(null)
+  const toolbarRef = useRef<HTMLDivElement>(null)
+  const selectionPanelRef = useRef<HTMLDivElement>(null)
+  const markPanelRef = useRef<HTMLDivElement>(null)
+  const panelCloseRef = useRef<HTMLButtonElement>(null)
+  const panelTriggerRef = useRef<HTMLElement | null>(null)
+  const panelId = useId()
   const readerBodyRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -367,14 +382,13 @@ export default function BookReader({
   }, [onProgressSaved])
 
   useEffect(() => {
-    setFontSize(readStoredNumber(FONT_SIZE_KEY, 17, MIN_FONT_SIZE, MAX_FONT_SIZE))
+    setFontSize(readReaderFontSize())
     setTheme(readStoredTheme())
     setSelectionColor(readStoredColor())
   }, [])
 
   useEffect(() => {
-    if (typeof window === 'undefined') return
-    window.localStorage.setItem(FONT_SIZE_KEY, String(fontSize))
+    storeReaderFontSize(fontSize)
   }, [fontSize])
 
   useEffect(() => {
@@ -547,44 +561,46 @@ export default function BookReader({
   )
   const annotatedMarkdown = useMemo(() => buildAnnotatedReaderMarkdown(segments, activeMatchOffset), [activeMatchOffset, segments])
 
-  // 读取已越过正文阅读阈值的最新标题，供目录高亮；滚动过程中不在事件回调里做布局写入。
-  // 依赖最终 Markdown，确保划线、检索标记或批注改变正文高度后重新校准当前标题。
+  // 同一帧同步分节进度、工具栏材质和目录高亮，持久化仍以分节为单位。
   useEffect(() => {
-    if (typeof window === 'undefined') return
+    const article = articleRef.current
+    const toolbar = toolbarRef.current
+    const container = readerBodyRef.current
+    if (!article || !toolbar || !container) return
     let frame = 0
-    const readActiveHeading = () => {
-      const container = readerBodyRef.current
-      if (!container) return
-      const headings = container.querySelectorAll<HTMLElement>('[data-reader-heading][data-reader-offset]')
-      if (headings.length === 0) {
-        setActiveHeadingOffset(null)
-        return
-      }
-      const threshold = Math.min(180, Math.max(96, window.innerHeight * 0.25))
+    const headings = container.querySelectorAll<HTMLElement>('[data-reader-heading][data-reader-offset]')
+    const readScrollState = () => {
+      const rect = article.getBoundingClientRect()
+      const toolbarBottom = toolbar.getBoundingClientRect().bottom
+      const progress = Math.min(1, Math.max(0, (window.innerHeight - rect.top) / Math.max(1, rect.height)))
+      const threshold = Math.max(toolbarBottom, Math.min(180, Math.max(96, window.innerHeight * 0.25)))
       let nextOffset: number | null = null
       headings.forEach(heading => {
         if (heading.getBoundingClientRect().top > threshold) return
         const offset = Number(heading.dataset.readerOffset)
         if (Number.isFinite(offset)) nextOffset = offset
       })
+      toolbar.dataset.scrolled = String(rect.top < toolbarBottom)
+      toolbar.style.setProperty('--section-progress', String(progress))
       setActiveHeadingOffset(nextOffset)
     }
-    const handleScroll = () => {
+    const requestUpdate = () => {
       if (frame) return
       frame = window.requestAnimationFrame(() => {
         frame = 0
-        readActiveHeading()
+        readScrollState()
       })
     }
-    frame = window.requestAnimationFrame(() => {
-      frame = 0
-      readActiveHeading()
-    })
-    window.addEventListener('scroll', handleScroll, { passive: true })
-    window.addEventListener('resize', handleScroll)
+    requestUpdate()
+    window.addEventListener('scroll', requestUpdate, { passive: true })
+    window.addEventListener('resize', requestUpdate)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(requestUpdate)
+    observer?.observe(article)
+    observer?.observe(toolbar)
     return () => {
-      window.removeEventListener('scroll', handleScroll)
-      window.removeEventListener('resize', handleScroll)
+      window.removeEventListener('scroll', requestUpdate)
+      window.removeEventListener('resize', requestUpdate)
+      observer?.disconnect()
       if (frame) window.cancelAnimationFrame(frame)
     }
   }, [annotatedMarkdown, fontSize, headingOffsets, sectionIndex])
@@ -638,8 +654,9 @@ export default function BookReader({
       const anchor = readerBodyRef.current?.querySelector<HTMLElement>(
         `[data-reader-heading][data-reader-offset="${pendingHeadingOffset}"]`
       )
-      if (anchor) anchor.scrollIntoView({ block: 'start', behavior: 'smooth' })
-      else window.scrollTo({ top: 0, behavior: 'smooth' })
+      const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+      if (anchor) anchor.scrollIntoView({ block: 'start', behavior })
+      else window.scrollTo({ top: 0, behavior })
       setPendingHeadingOffset(null)
     })
     return () => window.cancelAnimationFrame(frame)
@@ -648,58 +665,105 @@ export default function BookReader({
   const goPrevious = useCallback(() => goToSection(sectionIndex - 1), [goToSection, sectionIndex])
   const goNext = useCallback(() => goToSection(sectionIndex + 1), [goToSection, sectionIndex])
 
-  const closePanel = useCallback(() => {
+  const closePanel = useCallback((restoreFocus = true) => {
     setShowPanel(false)
     setHighlightEdit(null)
     setBookmarkEdit(null)
+    if (restoreFocus) panelTriggerRef.current?.focus({ preventScroll: true })
+    panelTriggerRef.current = null
   }, [])
 
-  const openPanel = useCallback((tab: PanelTab) => {
+  const openPanel = useCallback((tab: PanelTab, trigger?: HTMLElement) => {
+    if (trigger) panelTriggerRef.current = trigger
+    setSelection(null)
+    setNoteComposerOpen(false)
+    setMarkEditor(null)
     setPanelTab(tab)
     setShowPanel(true)
   }, [])
 
   useEffect(() => {
+    const query = window.matchMedia('(max-width: 767px)')
+    const check = () => setCompactPanel(query.matches)
+    check()
+    query.addEventListener('change', check)
+    return () => query.removeEventListener('change', check)
+  }, [])
+
+  useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null
-      if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.isContentEditable)) return
-      if (event.key === 'ArrowLeft') goPrevious()
-      if (event.key === 'ArrowRight') goNext()
-      if (event.key === 'Escape') {
+      if (event.defaultPrevented || event.isComposing) return
+      const target = event.target instanceof HTMLElement ? event.target : null
+      if (target?.closest('[role="dialog"]') && !panelRef.current?.contains(target)) return
+      if (event.key === 'Escape' && (showPanel || selection || markEditor)) {
+        event.preventDefault()
         setSelection(null)
         setNoteComposerOpen(false)
         setMarkEditor(null)
-        closePanel()
+        if (showPanel) closePanel()
+        return
       }
+      if (event.key === 'Tab' && showPanel && compactPanel) {
+        const focusable = panelRef.current ? getFocusableElements(panelRef.current) : []
+        const first = focusable[0]
+        const last = focusable.at(-1)
+        if (first && last && ((!event.shiftKey && target === last) || (event.shiftKey && target === first))) {
+          event.preventDefault()
+          const nextTarget = event.shiftKey ? last : first
+          nextTarget.focus()
+        }
+        return
+      }
+      if (showPanel || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || target?.closest('a, textarea, input, select, [contenteditable="true"]')) return
+      if (event.key === 'ArrowLeft') goPrevious()
+      if (event.key === 'ArrowRight') goNext()
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [goPrevious, goNext, closePanel])
+  }, [closePanel, compactPanel, goNext, goPrevious, markEditor, selection, showPanel])
 
   useEffect(() => {
     if (!showPanel) return
-    const handlePointerDown = (event: MouseEvent) => {
-      if (!panelRef.current?.contains(event.target as Node)) {
-        setShowPanel(false)
-        setHighlightEdit(null)
-        setBookmarkEdit(null)
-      }
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node
+      if (panelRef.current?.contains(target) || toolbarRef.current?.contains(target)) return
+      closePanel(compactPanel)
     }
-    document.addEventListener('mousedown', handlePointerDown)
-    return () => document.removeEventListener('mousedown', handlePointerDown)
-  }, [showPanel])
+    document.addEventListener('pointerdown', handlePointerDown)
+    return () => document.removeEventListener('pointerdown', handlePointerDown)
+  }, [closePanel, compactPanel, showPanel])
 
-  // 划线浮层跟随正文位置，滚动后关闭，避免浮层与原文错位。
+  // 快捷选区随原文消失；正在写的笔记保留在浮层中。
   useEffect(() => {
-    if (!markEditor) return
-    const handleScroll = () => setMarkEditor(null)
+    const handleScroll = () => {
+      setMarkEditor(null)
+      if (!noteComposerOpen) setSelection(null)
+    }
     window.addEventListener('scroll', handleScroll, { passive: true })
     return () => window.removeEventListener('scroll', handleScroll)
-  }, [markEditor])
+  }, [noteComposerOpen])
 
   useEffect(() => {
-    if (showPanel && panelTab === 'search') searchInputRef.current?.focus()
+    if (showPanel) panelCloseRef.current?.focus({ preventScroll: true })
+  }, [showPanel])
+
+  useEffect(() => {
+    if (showPanel && panelTab === 'search') searchInputRef.current?.focus({ preventScroll: true })
   }, [showPanel, panelTab])
+
+  useLayoutEffect(() => {
+    const element = selection ? selectionPanelRef.current : markPanelRef.current
+    const anchor = selection?.anchor ?? markEditor?.anchor
+    if (!element || !anchor) return
+    const place = () => placeReaderPopover(element, anchor, toolbarRef.current?.getBoundingClientRect().bottom ?? 0)
+    place()
+    window.addEventListener('resize', place)
+    window.visualViewport?.addEventListener('resize', place)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.visualViewport?.removeEventListener('resize', place)
+    }
+  }, [markEditor, noteComposerOpen, selection])
 
   const captureSelection = useCallback(() => {
     if (typeof window === 'undefined') return
@@ -737,8 +801,7 @@ export default function BookReader({
     setSelection({
       text: text.slice(0, MAX_HIGHLIGHT_QUOTE_CHARS),
       ...(offset !== undefined ? { offset } : {}),
-      top: Math.max(64, rect.top),
-      left: Math.min(Math.max(170, rect.left + rect.width / 2), Math.max(170, window.innerWidth - 170))
+      anchor: popoverAnchor(rect)
     })
   }, [body, bodyStart])
 
@@ -820,13 +883,11 @@ export default function BookReader({
     // 用户正在选择文本时不要弹浮层，避免打断划线。
     if (window.getSelection()?.toString().trim()) return
     const rect = element.getBoundingClientRect()
-    const width = Math.min(352, window.innerWidth - 32)
     setSelection(null)
     setNoteComposerOpen(false)
     setMarkEditor({
       id: record.id,
-      top: Math.min(Math.max(72, rect.bottom + 8), Math.max(72, window.innerHeight - 120)),
-      left: Math.min(Math.max(width / 2 + 16, rect.left + rect.width / 2), window.innerWidth - width / 2 - 16),
+      anchor: popoverAnchor(rect),
       note: noteTextOf(record),
       color: normalizeColor(record.color),
       tags: normalizeNoteTags(record.tags)
@@ -885,7 +946,7 @@ export default function BookReader({
     }
   }
 
-  const addBookmark = async () => {
+  const addBookmark = async (trigger: HTMLButtonElement) => {
     if (!section) return
     if (currentSectionBookmark) {
       setBookmarkEdit({
@@ -893,7 +954,7 @@ export default function BookReader({
         label: currentSectionBookmark.label || '',
         color: normalizeColor(currentSectionBookmark.color)
       })
-      openPanel('bookmarks')
+      openPanel('bookmarks', trigger)
       return
     }
     if (bookmarks.length >= MAX_BOOKMARKS_PER_BOOK) {
@@ -913,7 +974,7 @@ export default function BookReader({
       zh ? '书签保存失败，请稍后重试。' : 'The bookmark could not be saved. Please try again.'
     )
     if (ok) {
-      openPanel('bookmarks')
+      openPanel('bookmarks', trigger)
       showNotice('success', zh ? '已添加书签，可在书签列表补充备注。' : 'Bookmark added. Add a note from the bookmark list.')
     }
   }
@@ -993,14 +1054,14 @@ export default function BookReader({
   ]
 
   return (
-    <div className="relative" data-selection-owner="book-reader" data-reading-source-kind="original" data-reading-source-id={book.id}>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+    <div className={styles.reader} data-selection-owner="book-reader" data-reading-source-kind="original" data-reading-source-id={book.id}>
+      <div ref={toolbarRef} className={styles.readerToolbar}>
+        <div className={styles.sectionControls} role="group" aria-label={zh ? '章节导航' : 'Section navigation'}>
           <button
             type="button"
             onClick={() => goPrevious()}
             disabled={sectionIndex === 0}
-            className="btn-secondary h-9 w-9 !p-0 disabled:opacity-40"
+            className={`${styles.readerTool} mac-glass`}
             aria-label={zh ? '上一节' : 'Previous section'}
             data-tip={zh ? '上一节（←）' : 'Previous section (←)'}
           >
@@ -1010,51 +1071,55 @@ export default function BookReader({
             type="button"
             onClick={() => goNext()}
             disabled={sectionIndex >= sections.length - 1}
-            className="btn-secondary h-9 w-9 !p-0 disabled:opacity-40"
+            className={`${styles.readerTool} mac-glass`}
             aria-label={zh ? '下一节' : 'Next section'}
             data-tip={zh ? '下一节（→）' : 'Next section (→)'}
           >
             <AppIcon name="chevronRight" size={17} />
           </button>
-          <p className="min-w-0 flex-1 truncate text-sm font-medium">{sectionLabel}</p>
-          <span className="shrink-0 text-xs text-[var(--text-secondary)]">
-            {zh ? `第 ${sectionIndex + 1}/${sections.length} 节 · 已读 ${progressPercentage}%` : `Section ${sectionIndex + 1}/${sections.length} · ${progressPercentage}% read`}
-          </span>
+          <div className={styles.sectionPosition}>
+            <p className="truncate text-sm font-semibold" title={sectionLabel}>{sectionLabel}</p>
+            <span className="text-xs text-[var(--text-secondary)]">
+              {zh ? `第 ${sectionIndex + 1}/${sections.length} 节 · 已读 ${progressPercentage}%` : `Section ${sectionIndex + 1}/${sections.length} · ${progressPercentage}% read`}
+            </span>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setFontSize(size => Math.max(MIN_FONT_SIZE, size - 1))}
-            className="btn-secondary h-9 w-9 !p-0"
-            aria-label={zh ? '缩小字号' : 'Decrease font size'}
-            data-tip={zh ? '缩小字号' : 'Decrease font size'}
-          >
-            <AppIcon name="minus" size={16} />
-          </button>
-          <button
-            type="button"
-            onClick={() => setFontSize(size => Math.min(MAX_FONT_SIZE, size + 1))}
-            className="btn-secondary h-9 w-9 !p-0"
-            aria-label={zh ? '放大字号' : 'Increase font size'}
-            data-tip={zh ? '放大字号' : 'Increase font size'}
-          >
-            <AppIcon name="plus" size={16} />
-          </button>
+        <div className={styles.readerActions} role="group" aria-label={zh ? '原文工具' : 'Reading tools'}>
+          <div className={`${styles.fontGroup} mac-glass`} role="group" aria-label={zh ? '阅读字号' : 'Reading font size'}>
+            <button
+              type="button"
+              onClick={() => setFontSize(size => clampReaderFontSize(size - 1))}
+              className={styles.readerTool}
+              aria-label={zh ? '缩小字号' : 'Decrease font size'}
+              data-tip={zh ? '缩小字号' : 'Decrease font size'}
+            >
+              <AppIcon name="minus" size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setFontSize(size => clampReaderFontSize(size + 1))}
+              className={styles.readerTool}
+              aria-label={zh ? '放大字号' : 'Increase font size'}
+              data-tip={zh ? '放大字号' : 'Increase font size'}
+            >
+              <AppIcon name="plus" size={16} />
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => setTheme(current => current === 'light' ? 'paper' : current === 'paper' ? 'dark' : 'light')}
-            className="btn-secondary h-9 gap-1.5 !px-2.5 !text-xs"
+            className={`${styles.readerTool} mac-glass`}
             aria-label={zh ? '切换阅读背景' : 'Switch reading background'}
             data-tip={zh ? '切换阅读背景' : 'Switch reading background'}
           >
             <AppIcon name="eye" size={15} />
-            {theme === 'light' ? (zh ? '白底' : 'Light') : theme === 'paper' ? (zh ? '纸张' : 'Paper') : (zh ? '夜间' : 'Night')}
+            <span className={styles.toolLabel}>{theme === 'light' ? (zh ? '白底' : 'Light') : theme === 'paper' ? (zh ? '纸张' : 'Paper') : (zh ? '夜间' : 'Night')}</span>
           </button>
           <button
             type="button"
-            onClick={() => void addBookmark()}
+            onClick={event => void addBookmark(event.currentTarget)}
             disabled={panelBusy}
-            className="btn-secondary h-9 gap-1.5 !px-2.5 !text-xs disabled:opacity-50"
+            className={`${styles.readerTool} mac-glass`}
             aria-pressed={Boolean(currentSectionBookmark)}
             aria-label={currentSectionBookmark
               ? (zh ? '本节已有书签，打开书签列表' : 'This section is bookmarked; open the list')
@@ -1064,12 +1129,13 @@ export default function BookReader({
               : (zh ? '添加书签' : 'Add bookmark')}
           >
             <AppIcon name="bookMarked" tone={currentSectionBookmark ? 'accent' : 'inherit'} size={15} />
-            {zh ? '书签' : 'Bookmark'}
+            <span className={styles.toolLabel}>{zh ? '书签' : 'Bookmark'}</span>
           </button>
           <button
             type="button"
-            onClick={() => (showPanel && panelTab === 'search' ? closePanel() : openPanel('search'))}
-            className="btn-secondary h-9 w-9 !p-0"
+            onClick={event => (showPanel && panelTab === 'search' ? closePanel() : openPanel('search', event.currentTarget))}
+            className={`${styles.readerTool} mac-glass`}
+            aria-controls={showPanel ? panelId : undefined}
             aria-label={zh ? '在全书中检索' : 'Search in this book'}
             data-tip={zh ? '在全书中检索' : 'Search in this book'}
           >
@@ -1077,22 +1143,32 @@ export default function BookReader({
           </button>
           <button
             type="button"
-            onClick={() => (showPanel ? closePanel() : openPanel(panelTab))}
-            className="btn-secondary h-9 gap-1.5 !px-2.5 !text-xs"
+            onClick={event => (showPanel ? closePanel() : openPanel(panelTab, event.currentTarget))}
+            className={`${styles.readerTool} mac-glass`}
+            aria-label={zh ? '目录与笔记' : 'Contents'}
             aria-expanded={showPanel}
+            aria-controls={showPanel ? panelId : undefined}
+            data-tip={zh ? '目录与笔记' : 'Contents'}
           >
             <AppIcon name="library" size={15} />
-            {zh ? '目录与笔记' : 'Contents'}
+            <span className={styles.toolLabel}>{zh ? '目录与笔记' : 'Contents'}</span>
           </button>
         </div>
+        <button
+          type="button"
+          className={`btn-primary ${styles.assistantTool}`}
+          onClick={() => requestAssistantOpen({ bookId: book.id })}
+          aria-label={zh ? 'AI 助读' : 'AI reading assistant'}
+          data-tip={zh ? 'AI 助读' : 'AI reading assistant'}
+        >
+          <AppIcon name="sparkles" size={16} />
+          <span className={styles.toolLabel}>{zh ? 'AI 助读' : 'Assistant'}</span>
+        </button>
+        <div className={styles.readerProgress} aria-hidden="true"><span /></div>
       </div>
 
-      <div className="mb-3 progress-bar">
-        <div className="progress-fill" style={{ width: `${progressPercentage}%` }} />
-      </div>
-
-      <div className="relative">
-        <div
+      <div className={styles.readerLayout} data-panel-open={showPanel || undefined}>
+        <article
           ref={articleRef}
           onMouseUp={event => {
             event.stopPropagation()
@@ -1100,14 +1176,18 @@ export default function BookReader({
           }}
           onTouchEnd={event => {
             event.stopPropagation()
-            captureSelection()
+            window.requestAnimationFrame(captureSelection)
           }}
-          className={`reader-page rounded-xl border border-[var(--border)] px-4 py-6 shadow-sm sm:px-8 sm:py-10 ${THEME_CLASSES[theme]}`}
+          onKeyUp={event => {
+            if (event.shiftKey && event.key.startsWith('Arrow')) captureSelection()
+          }}
+          className={`reader-page ${styles.paper}`}
+          data-paper={theme}
         >
-          <h3 className="mb-4 text-lg font-bold">{sectionLabel}</h3>
+          <h3 className={styles.sectionTitle} data-untitled={!section.title || undefined}>{sectionLabel}</h3>
           <div
             ref={readerBodyRef}
-            className="reader-document-body reader-typography break-words"
+            className={`reader-document-body reader-typography ${styles.documentBody}`}
             data-reader-theme={theme}
             data-active-search-offset={activeMatchOffset ?? undefined}
             style={{ fontSize: `${fontSize}px`, lineHeight: 1.9 }}
@@ -1138,40 +1218,48 @@ export default function BookReader({
               headingOffsets={headingOffsets}
             />
           </div>
-          <p className={`reader-help mt-8 text-xs ${THEME_MUTED_CLASSES[theme]}`}>
+          <p className={`reader-help ${styles.paperHelp}`}>
             {zh
-              ? '选中原文即可划线或写笔记；点击已有划线可以改颜色、补备注、打标签或删除，划线面板支持按章节与标签筛选。划线、书签都会进入「我的笔记」，与费曼练习、AI 多视角分析相互印证。'
-              : 'Select text to highlight or annotate. Click an existing highlight to recolor, edit, tag, or delete it; the highlights panel filters by chapter and tag. Highlights and bookmarks feed your Feynman practice and AI analysis.'}
+              ? '选中文字即可划线、写笔记或开始闪练。点击已有划线可编辑颜色、备注和标签。'
+              : 'Select text to highlight, add a note, or start a quick practice. Choose an existing highlight to edit its color, note, and tags.'}
           </p>
-        </div>
+        </article>
 
+        {showPanel && <div className={styles.panelBackdrop} aria-hidden="true" />}
         {showPanel && (
           <div
+            id={panelId}
             ref={panelRef}
             data-testid="reader-panel"
-            className="absolute right-0 top-0 z-20 max-h-[70vh] w-full max-w-sm overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-card)] shadow-xl"
+            role="dialog"
+            aria-modal={compactPanel || undefined}
+            aria-label={zh ? '目录与笔记' : 'Contents and annotations'}
+            className={`${styles.readerPanel} mac-glass`}
           >
-            <div className="flex items-center gap-1 border-b border-[var(--border)] p-2">
+            <div className={styles.panelHeader}>
               {panelTabs.map(tab => (
                 <button
                   key={tab.key}
                   type="button"
                   onClick={() => setPanelTab(tab.key)}
-                  className={`min-w-0 flex-1 truncate rounded-lg px-1.5 py-2 text-xs ${panelTab === tab.key ? 'bg-[var(--accent)] text-white' : 'hover:bg-[var(--bg-secondary)]'}`}
+                  aria-pressed={panelTab === tab.key}
+                  title={tab.label}
+                  className={styles.panelTab}
                 >
                   {tab.label}
                 </button>
               ))}
               <button
                 type="button"
-                onClick={closePanel}
-                className="icon-button h-9 w-9 shrink-0"
+                ref={panelCloseRef}
+                onClick={() => closePanel()}
+                className={`icon-button ${styles.panelClose}`}
                 aria-label={zh ? '关闭面板' : 'Close panel'}
               >
                 <AppIcon name="close" size={17} />
               </button>
             </div>
-            <div className="max-h-[60vh] overflow-y-auto p-2">
+            <div className={styles.panelBody}>
               {panelTab === 'toc' && (
                 <ul className="space-y-0.5">
                   {flatTocItems.slice(0, TOC_RENDER_LIMIT).map((item, index) => (
@@ -1499,11 +1587,11 @@ export default function BookReader({
 
       {selection && (
         <div
-          className="fixed z-30 -translate-x-1/2 -translate-y-full"
-          style={{ top: selection.top - 10, left: selection.left }}
+          ref={selectionPanelRef}
+          className={`${styles.readerPopover} ${noteComposerOpen ? styles.notePopover : styles.selectionPopover} mac-glass`}
         >
           {noteComposerOpen ? (
-            <div className="w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3 shadow-xl">
+            <div className="p-3">
               <p className="mb-2 max-h-20 overflow-y-auto whitespace-pre-wrap text-xs text-[var(--text-secondary)]">{selection.text}</p>
               <textarea
                 value={noteDraft}
@@ -1540,7 +1628,7 @@ export default function BookReader({
               </div>
             </div>
           ) : (
-            <div className="flex max-w-[calc(100vw-1rem)] flex-wrap items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-1.5 shadow-xl">
+            <div className={styles.selectionActions} role="group" aria-label={zh ? '选中文字操作' : 'Selected text actions'}>
               <button
                 type="button"
                 onClick={askAssistantAboutSelection}
@@ -1552,6 +1640,27 @@ export default function BookReader({
               </button>
               <HighlightColorPicker value={selectionColor} onChange={setSelectionColor} zh={zh} disabled={saving} />
               <span className="h-5 w-px bg-[var(--border)]" aria-hidden />
+              {onPracticeSelection && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const index = body.indexOf(selection.text)
+                    onPracticeSelection({
+                      text: selection.text,
+                      source: createSelectionSource(
+                        { kind: 'original', bookId: book.id, offset: selection.offset ?? (index >= 0 ? bodyStart + index : bodyStart) },
+                        section?.title || book.name,
+                        selection.text
+                      )
+                    })
+                    clearSelection()
+                  }}
+                  className="btn-secondary min-h-11 gap-1.5 !px-3 !text-xs"
+                >
+                  <AppIcon name="graduation" size={15} />
+                  {zh ? '讲清这段' : 'Explain this'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void saveHighlight(false)}
@@ -1585,8 +1694,8 @@ export default function BookReader({
 
       {markEditor && (
         <div
-          className="fixed z-30 w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3 shadow-xl"
-          style={{ top: markEditor.top, left: markEditor.left }}
+          ref={markPanelRef}
+          className={`${styles.readerPopover} ${styles.notePopover} mac-glass p-3`}
         >
           {(() => {
             const record = highlights.find(item => item.id === markEditor.id)
@@ -1660,7 +1769,7 @@ export default function BookReader({
         </p>
       )}
 
-      <div className="mt-4 flex items-center justify-between gap-2">
+      <div className={styles.sectionFooter}>
         <button
           type="button"
           onClick={goPrevious}
@@ -1670,7 +1779,7 @@ export default function BookReader({
           <AppIcon name="arrowLeft" size={16} />
           {zh ? '上一节' : 'Previous'}
         </button>
-        <span className="text-xs text-[var(--text-secondary)]">
+        <span className={styles.documentSummary}>
           {zh
             ? `${content.length.toLocaleString()} 字符全文 · ${highlights.length} 条划线 · ${bookmarks.length} 个书签`
             : `${content.length.toLocaleString()} characters · ${highlights.length} highlights · ${bookmarks.length} bookmarks`}

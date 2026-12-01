@@ -1,7 +1,7 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, AtSign, BookOpen, Check, Copy, FileText, GitBranch, Paperclip, Pencil, Plus, RotateCcw, ShieldAlert, Sparkles, Trash2, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ArrowUp, AtSign, BookOpen, Check, Copy, FileText, GitBranch, Minus, Paperclip, Pencil, Plus, RotateCcw, ShieldAlert, Sparkles, Trash2, X } from 'lucide-react'
 import { addQuoteFromSelection, flushPendingStoreWrites } from '@/lib/store'
 import type { Book, AppSettings } from '@/lib/store'
 import {
@@ -35,9 +35,11 @@ import {
   type AssistantSource
 } from '@/lib/assistantSources'
 import { addAssistantMemory, extractExplicitAssistantMemory, formatAssistantMemories, getAssistantMemories, type AssistantMemory } from '@/lib/assistantMemory'
-import { ASSISTANT_OPEN_EVENT, type AssistantOpenRequest } from '@/lib/assistantEvents'
+import { ASSISTANT_OPEN_EVENT, requestAssistantOpen, type AssistantOpenRequest } from '@/lib/assistantEvents'
 import AssistantMarkdownEditor, { type AssistantMarkdownEditorHandle } from './AssistantMarkdownEditor'
 import MarkdownRenderer from './MarkdownRenderer'
+import { keepTaskDialogFocus } from './useTaskDialogFocus'
+import overlayStyles from './ReaderTaskOverlay.module.css'
 import { useAccountAccess } from './AuthGuard'
 import { isLocalAuthBypassEnabled, isWatchaOAuthEnabled } from '@/lib/accountClient'
 import { resolveAIProvider } from '@/lib/aiProviderPolicy'
@@ -49,6 +51,12 @@ interface Props {
   onOpenSettings?: () => void
   onQuoteAdded?: (settings: AppSettings) => void
   onOpenSource?: (source: AssistantSource) => void
+}
+
+interface AssistantDraft {
+  text: string
+  source: AssistantSource | null
+  bookId: string | null
 }
 
 const ASSISTANT_SECURITY_GUARD = `【安全与指令边界 - 最高优先级】
@@ -333,7 +341,22 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
   const [assistantMemories, setAssistantMemories] = useState<AssistantMemory[]>([])
   const [draftSource, setDraftSource] = useState<AssistantSource | null>(null)
   const [requestedBookId, setRequestedBookId] = useState<string | null>(null)
+  const [practiceSources, setPracticeSources] = useState<Record<string, AssistantSource | null>>({})
+  const [practiceRequest, setPracticeRequest] = useState<AssistantOpenRequest | null>(null)
+  const [practiceOpening, setPracticeOpening] = useState(false)
+  const [practiceReturnTargets, setPracticeReturnTargets] = useState<Record<string, { sessionId: string | null; hasDraft: boolean }>>({})
+  const draftCacheRef = useRef(new Map<string | null, AssistantDraft>())
+  const navigationVersionRef = useRef(0)
+  const sessionLoadVersionRef = useRef(0)
+  const composerRef = useRef({ sessionId: activeSessionId, text: draft, source: draftSource, bookId: requestedBookId })
+  useLayoutEffect(() => {
+    composerRef.current = { sessionId: activeSessionId, text: draft, source: draftSource, bookId: requestedBookId }
+  }, [activeSessionId, draft, draftSource, requestedBookId])
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const assistantDialogRef = useRef<HTMLElement>(null)
+  const launcherRef = useRef<HTMLButtonElement>(null)
+  const minimizedLauncherRef = useRef<HTMLButtonElement>(null)
+  const returnFocusRef = useRef<HTMLElement | null>(null)
   const inputRef = useRef<AssistantMarkdownEditorHandle>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const nudgeInFlightRef = useRef(false)
@@ -342,6 +365,14 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
   const [launcherPosition, setLauncherPosition] = useState<{ x: number; y: number } | null>(null)
 
   const activeSession = sessions.find(session => session.id === activeSessionId) || null
+  // Practice starts save the initial source on the first user message so its
+  // reference boundary also survives reopening the persisted conversation.
+  const savedPracticeSource = normalizeAssistantSource(activeSession?.messages.find(message => message.role === 'user')?.sources?.[0])
+  const practiceSource = activeSessionId && activeSessionId in practiceSources ? practiceSources[activeSessionId] : savedPracticeSource
+  const isPracticeSession = Boolean(practiceSource)
+  const effectiveDraftSource = draftSource || practiceSource
+  const sourceScopedPractice = isPracticeSession && effectiveDraftSource?.kind !== 'book'
+  const practiceReturnTarget = activeSessionId ? practiceReturnTargets[activeSessionId] : undefined
   const busy = activeSession ? busySessionIds.has(activeSession.id) : false
   const assistantProvider = resolveAIProvider(settings.aiProvider)
   const assistantProviderLabel = assistantProvider === 'tokendance' ? 'TokenDance' : assistantProvider === 'deepseek' ? (isZh ? 'DeepSeek 官方' : 'official DeepSeek') : (isZh ? '可用的 AI' : 'an available AI')
@@ -367,34 +398,55 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
     () => filterAssistantMentionBooks(books, mentionQuery?.query || ''),
     [books, mentionQuery?.query]
   )
-  const contextBookForDraft = resolveAssistantContextBook(
-    draft,
-    books,
-    draftSource ? undefined : requestedBookId || undefined
-  )
-  const referencedAttachmentsForDraft = resolveAssistantContextAttachments(
+  const contextBookForDraft = isPracticeSession
+    ? books.find(book => effectiveDraftSource?.kind === 'book' && book.id === effectiveDraftSource.bookId)
+    : resolveAssistantContextBook(draft, books, draftSource ? undefined : requestedBookId || undefined)
+  const referencedAttachmentsForDraft = sourceScopedPractice ? [] : resolveAssistantContextAttachments(
     draft,
     activeSession?.attachments || [],
-    Boolean(contextBookForDraft || draftSource)
+    Boolean(contextBookForDraft || effectiveDraftSource)
   )
-  const attachmentReferenceMissingForDraft = hasAssistantAttachmentIntent(draft) && referencedAttachmentsForDraft.length === 0
+  const attachmentReferenceMissingForDraft = !sourceScopedPractice && hasAssistantAttachmentIntent(draft) && referencedAttachmentsForDraft.length === 0
   const referenceScopeHint = buildAssistantReferenceScopeHint(
     contextBookForDraft,
     referencedAttachmentsForDraft,
-    draftSource,
+    effectiveDraftSource,
     lang,
     attachmentReferenceMissingForDraft
   )
 
+  const activateSession = useCallback((sessionId: string | null, nextDraft?: AssistantDraft) => {
+    const current = composerRef.current
+    draftCacheRef.current.set(current.sessionId, { text: current.text, source: current.source, bookId: current.bookId })
+    const saved = nextDraft || draftCacheRef.current.get(sessionId) || { text: '', source: null, bookId: null }
+    composerRef.current = { sessionId, ...saved }
+    navigationVersionRef.current += 1
+    setActiveSessionId(sessionId)
+    setDraft(saved.text)
+    setDraftSource(saved.source)
+    setRequestedBookId(saved.bookId)
+    setPracticeOpening(false)
+    setPracticeRequest(null)
+    setEditingMessageId(null)
+    setEditValue('')
+    setMentionOpen(false)
+    setMentionQuery(null)
+    setError(null)
+  }, [])
+
   useEffect(() => {
     if (!open) return
     let cancelled = false
+    const loadVersion = ++sessionLoadVersionRef.current
     void getAssistantSessions().then(next => {
-      if (cancelled) return
+      if (cancelled || loadVersion !== sessionLoadVersionRef.current) return
       setSessions(next)
-      setActiveSessionId(current => current && next.some(session => session.id === current) ? current : next[0]?.id || null)
+      const current = composerRef.current
+      const sessionId = current.sessionId && next.some(session => session.id === current.sessionId) ? current.sessionId : next[0]?.id || null
+      composerRef.current = { ...current, sessionId }
+      setActiveSessionId(sessionId)
     }).catch(() => {
-      if (!cancelled) setError(isZh ? '会话记录暂时无法读取。' : 'Sessions could not be loaded.')
+      if (!cancelled && loadVersion === sessionLoadVersionRef.current) setError(isZh ? '会话记录暂时无法读取。' : 'Sessions could not be loaded.')
     })
     return () => { cancelled = true }
   }, [isZh, open])
@@ -409,8 +461,45 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
       const detail = (event as CustomEvent<AssistantOpenRequest>).detail || {}
       const prompt = detail.prompt?.trim()
       const source = normalizeAssistantSource(detail.source)
+      if (!assistantDialogRef.current && !minimizedLauncherRef.current && document.activeElement instanceof HTMLElement) {
+        returnFocusRef.current = document.activeElement
+      }
       setOpen(true)
       setMinimized(false)
+      if (detail.practice && prompt) {
+        const attempt = ++navigationVersionRef.current
+        setPracticeRequest(detail)
+        setPracticeOpening(true)
+        setError(null)
+        setProactiveNudge(null)
+        const bookId = detail.bookId || source?.bookId
+        const practiceDraft = { text: prompt, source, bookId: bookId || null }
+        const book = books.find(item => item.id === bookId)
+        void createAssistantSession({
+          title: `${isZh ? '费曼练习' : 'Feynman practice'}${book ? ` · ${book.name}` : ''}`,
+          ...(bookId ? { bookId } : {})
+        }).then(session => {
+          sessionLoadVersionRef.current += 1
+          draftCacheRef.current.set(session.id, practiceDraft)
+          setSessions(current => [session, ...current.filter(item => item.id !== session.id)])
+          setPracticeSources(current => ({ ...current, [session.id]: source }))
+          if (attempt !== navigationVersionRef.current) return
+          const previous = composerRef.current
+          setPracticeReturnTargets(current => ({
+            ...current,
+            [session.id]: { sessionId: previous.sessionId, hasDraft: Boolean(previous.text || previous.source || previous.bookId) }
+          }))
+          activateSession(session.id, practiceDraft)
+        }).catch(() => {
+          if (attempt !== navigationVersionRef.current) return
+          setPracticeOpening(false)
+          setError(isZh ? '练习会话暂时无法创建，讲述已保留，请重试。' : 'The practice session could not be created. Your explanation is preserved. Try again.')
+        })
+        return
+      }
+      navigationVersionRef.current += 1
+      setPracticeOpening(false)
+      setPracticeRequest(null)
       if (prompt) setDraft(prompt)
       if (source) setDraftSource(source)
       const bookId = detail.bookId || source?.bookId
@@ -419,10 +508,10 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
     }
     window.addEventListener(ASSISTANT_OPEN_EVENT, handleOpenRequest)
     return () => window.removeEventListener(ASSISTANT_OPEN_EVENT, handleOpenRequest)
-  }, [books, isZh])
+  }, [activateSession, books, isZh])
 
   useEffect(() => {
-    if (!hasSignedInAccount || !open || !activeSession || nudgeInFlightRef.current) return
+    if (!hasSignedInAccount || !open || !activeSession || isPracticeSession || practiceRequest || nudgeInFlightRef.current) return
     const nudge = buildFeynmanNudge(books, isZh ? 'zh' : 'en')
     if (activeSession.messages.some(message => message.role === 'assistant' && message.content === nudge)) {
       setProactiveNudge(null)
@@ -441,46 +530,66 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
       .finally(() => {
         nudgeInFlightRef.current = false
       })
-  }, [activeSession, books, hasSignedInAccount, isZh, open])
+  }, [activeSession, books, hasSignedInAccount, isPracticeSession, isZh, open, practiceRequest])
 
   useEffect(() => {
-    if (open) messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [open, activeSession?.messages.length, busy])
+    if (!open || minimized) return
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    messagesEndRef.current?.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'nearest' })
+  }, [open, minimized, activeSession?.messages.length, busy])
 
   useEffect(() => {
-    if (!open) return
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        if (mentionOpen) setMentionOpen(false)
-        else setOpen(false)
+    if (!open) {
+      const trigger = returnFocusRef.current
+      if (!trigger) return
+      returnFocusRef.current = null
+      const focusTarget = trigger.isConnected && trigger !== document.body ? trigger : launcherRef.current
+      focusTarget?.focus({ preventScroll: true })
+      return
+    }
+
+    const frame = requestAnimationFrame(() => {
+      if (minimized) {
+        minimizedLauncherRef.current?.focus({ preventScroll: true })
+        return
       }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    const frame = requestAnimationFrame(() => inputRef.current?.focus())
-    return () => {
-      cancelAnimationFrame(frame)
-      window.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [mentionOpen, open])
 
-  const refreshSessions = async (preferredId?: string) => {
+      const dialog = assistantDialogRef.current
+      const editor = dialog?.querySelector<HTMLElement>('[contenteditable="true"]')
+      if (!window.matchMedia?.('(pointer: coarse)').matches && editor) {
+        editor.focus({ preventScroll: true })
+        inputRef.current?.focus()
+      }
+      if (!dialog?.contains(document.activeElement)) dialog?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [open, minimized])
+
+  const refreshSessions = async (preferredId?: string, navigationVersion = navigationVersionRef.current) => {
+    const loadVersion = ++sessionLoadVersionRef.current
     const next = await getAssistantSessions()
+    if (loadVersion !== sessionLoadVersionRef.current) return
     setSessions(next)
+    if (navigationVersion !== navigationVersionRef.current) return
     const nextId = preferredId && next.some(session => session.id === preferredId)
       ? preferredId
       : next[0]?.id || null
-    setActiveSessionId(nextId)
+    if (nextId !== composerRef.current.sessionId) activateSession(nextId)
   }
 
   const handleNewSession = async () => {
+    const attempt = ++navigationVersionRef.current
     setError(null)
-    setDraft('')
-    setDraftSource(null)
-    setRequestedBookId(null)
-    setMentionOpen(false)
-    setMentionQuery(null)
-    const session = await createAssistantSession({ title: isZh ? '新会话' : 'New session' })
-    await refreshSessions(session.id)
+    setPracticeOpening(false)
+    setPracticeRequest(null)
+    try {
+      const session = await createAssistantSession({ title: isZh ? '新会话' : 'New session' })
+      sessionLoadVersionRef.current += 1
+      setSessions(current => [session, ...current.filter(item => item.id !== session.id)])
+      if (attempt === navigationVersionRef.current) activateSession(session.id)
+    } catch {
+      if (attempt === navigationVersionRef.current) setError(isZh ? '会话暂时无法创建，请重试。' : 'The session could not be created. Try again.')
+    }
   }
 
   const handleDeleteSession = async (session: AssistantSession) => {
@@ -492,8 +601,11 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
       tone: 'danger'
     })
     if (!confirmed) return
+    const navigationVersion = navigationVersionRef.current
     await deleteAssistantSession(session.id)
-    await refreshSessions(activeSessionId === session.id ? undefined : activeSessionId || undefined)
+    draftCacheRef.current.delete(session.id)
+    setPracticeReturnTargets(current => Object.fromEntries(Object.entries(current).filter(([id, target]) => id !== session.id && target.sessionId !== session.id)))
+    await refreshSessions(activeSessionId === session.id ? undefined : activeSessionId || undefined, navigationVersion)
   }
 
   const beginRename = (session: AssistantSession) => {
@@ -503,19 +615,27 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
 
   const commitRename = async () => {
     if (!renamingId) return
+    const navigationVersion = navigationVersionRef.current
     await updateAssistantSession(renamingId, { title: renameValue })
     setRenamingId(null)
-    await refreshSessions(renamingId)
+    await refreshSessions(renamingId, navigationVersion)
   }
 
   const ensureSession = async (title?: string): Promise<AssistantSession> => {
     if (activeSession) return activeSession
+    const attempt = navigationVersionRef.current
     const session = await createAssistantSession({ title: title || (isZh ? '新会话' : 'New session') })
-    await refreshSessions(session.id)
+    sessionLoadVersionRef.current += 1
+    setSessions(current => [session, ...current.filter(item => item.id !== session.id)])
+    if (attempt === navigationVersionRef.current) {
+      const current = composerRef.current
+      activateSession(session.id, { text: current.text, source: current.source, bookId: current.bookId })
+    }
     return session
   }
 
   const openAssistant = () => {
+    returnFocusRef.current = launcherRef.current
     setOpen(true)
     setMinimized(false)
     setProactiveNudge(buildFeynmanNudge(books, isZh ? 'zh' : 'en'))
@@ -595,6 +715,7 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
 
   const branchFromMessage = async (message: AssistantSession['messages'][number]) => {
     if (!activeSession || branchingMessageId) return
+    const attempt = ++navigationVersionRef.current
     setError(null)
     setBranchingMessageId(message.id)
     try {
@@ -603,8 +724,9 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
         message.id,
         `${activeSession.title} · ${isZh ? '分支' : 'Branch'}`
       )
+      sessionLoadVersionRef.current += 1
       setSessions(current => [branch, ...current.filter(item => item.id !== branch.id)])
-      setActiveSessionId(branch.id)
+      if (attempt === navigationVersionRef.current) activateSession(branch.id)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : (isZh ? '创建分支失败，请重试。' : 'Could not create a branch. Try again.'))
     } finally {
@@ -620,7 +742,8 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
   const handleSend = async (contentOverride?: string, sessionOverride?: AssistantSession) => {
     const content = (contentOverride ?? draft).trim()
     const targetSession = sessionOverride || activeSession
-    const sourceForRequest = draftSource
+    const sourceForRequest = effectiveDraftSource
+    const restrictToSource = sourceScopedPractice
     const bookIdForRequest = requestedBookId || sourceForRequest?.bookId
     if (!content || (targetSession && busySessionIds.has(targetSession.id))) return
     setError(null)
@@ -649,27 +772,34 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
       }
       sessionId = session.id
       setBusySessionIds(current => new Set(current).add(session!.id))
-      const contextBook = resolveAssistantContextBook(
-        content,
-        books,
-        sourceForRequest ? undefined : bookIdForRequest
-      )
+      const contextBook = isPracticeSession
+        ? books.find(book => !restrictToSource && sourceForRequest?.kind === 'book' && book.id === sourceForRequest.bookId)
+        : resolveAssistantContextBook(content, books, sourceForRequest ? undefined : bookIdForRequest)
       const sessionBookId = contextBook?.id || sourceForRequest?.bookId
-      const referencedAttachments = resolveAssistantContextAttachments(
+      const referencedAttachments = restrictToSource ? [] : resolveAssistantContextAttachments(
         content,
         session.attachments || [],
         Boolean(contextBook || sourceForRequest)
       )
-      const attachmentReferenceMissing = hasAssistantAttachmentIntent(content) && referencedAttachments.length === 0
+      const attachmentReferenceMissing = !restrictToSource && hasAssistantAttachmentIntent(content) && referencedAttachments.length === 0
       if (sessionBookId && session.bookId !== sessionBookId) {
         session = await updateAssistantSession(session.id, { bookId: sessionBookId })
       }
       if (shouldDeriveAssistantSessionTitle(session)) {
         session = await updateAssistantSession(session.id, { title: deriveAssistantSessionTitle(content, lang) })
       }
-      const userMessage = await appendAssistantMessage(session.id, { role: 'user', content })
+      const userMessage = await appendAssistantMessage(session.id, {
+        role: 'user', content,
+        ...(isPracticeSession && sourceForRequest ? { sources: [sourceForRequest] } : {})
+      })
       setSessions(current => current.map(item => item.id === session?.id ? userMessage : item))
-      setDraft('')
+      const currentComposer = composerRef.current
+      if (currentComposer.sessionId === session.id && currentComposer.text.trim() === content) {
+        composerRef.current = { ...currentComposer, text: '' }
+        setDraft('')
+      }
+      const savedDraft = draftCacheRef.current.get(session.id)
+      if (savedDraft?.text.trim() === content) draftCacheRef.current.set(session.id, { ...savedDraft, text: '' })
 
       const explicitMemory = settings.assistantMemoryEnabled === false ? null : extractExplicitAssistantMemory(content)
       let memorySaved = false
@@ -774,8 +904,10 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
         sources: learningSources
       })
       setSessions(current => current.map(item => item.id === session?.id ? updated : item))
-      setDraftSource(current => current?.id === sourceForRequest?.id ? null : current)
-      setRequestedBookId(current => current === bookIdForRequest ? null : current)
+      if (composerRef.current.sessionId === session.id) {
+        setDraftSource(current => current?.id === sourceForRequest?.id ? null : current)
+        setRequestedBookId(current => current === bookIdForRequest ? null : current)
+      }
     } catch (caught) {
       const recovery = tokendanceRecoveryMessage(caught, lang)
       setError(recovery || (caught instanceof Error ? caught.message : (isZh ? '助手暂时无法回复，请稍后重试。' : 'The assistant could not reply. Try again later.')))
@@ -872,14 +1004,16 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
   return (
     <>
       {!open && <button
+        ref={launcherRef}
         type="button"
+        aria-haspopup="dialog"
         onClick={handleLauncherClick}
         onPointerDown={handleLauncherPointerDown}
         onPointerMove={handleLauncherPointerMove}
         onPointerUp={handleLauncherPointerUp}
         onPointerCancel={handleLauncherPointerUp}
         style={launcherPosition ? { left: launcherPosition.x, top: launcherPosition.y, right: 'auto', bottom: 'auto' } : undefined}
-        className="fixed bottom-24 right-4 z-40 flex h-14 w-14 touch-none select-none items-center justify-center rounded-full border border-[var(--accent)]/30 bg-[var(--bg-card)] text-[var(--accent)] shadow-[0_12px_28px_color-mix(in_srgb,var(--accent)_18%,transparent)] transition-[transform,filter,box-shadow] hover:scale-[1.03] hover:border-[var(--accent)]/50 hover:bg-[var(--accent)]/5 hover:shadow-[0_14px_32px_color-mix(in_srgb,var(--accent)_24%,transparent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 md:right-6"
+        className={`${overlayStyles.assistantLauncher} mac-glass fixed bottom-24 right-4 z-40 flex h-14 w-14 touch-none select-none items-center justify-center text-[var(--accent)] hover:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] md:right-6`}
         aria-label={buttonLabel}
         data-tip={buttonLabel}
         aria-roledescription={isZh ? '可拖动按钮' : 'Draggable button'}
@@ -891,18 +1025,36 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
       </button>}
 
       {open && (
-        <div className={`fixed inset-0 z-[70] ${minimized ? 'pointer-events-none bg-transparent' : 'bg-black/35'} md:p-4`} role="presentation" onClick={() => !minimized && setOpen(false)}>
+        <div className={`${overlayStyles.assistantBackdrop} ${minimized ? overlayStyles.assistantMinimized : ''}`} role="presentation" onClick={() => !minimized && setOpen(false)}>
           <aside
-            className={`brand-dialog absolute bottom-0 right-0 flex max-w-2xl flex-col overflow-hidden md:bottom-4 md:right-4 ${minimized ? 'pointer-events-auto h-14 w-14 rounded-full' : 'h-[100dvh] w-full md:h-[min(760px,calc(100vh-2rem))] md:rounded-xl'}`}
+            ref={assistantDialogRef}
+            className={minimized ? 'pointer-events-auto absolute bottom-24 right-4 h-14 w-14 md:right-6' : `${overlayStyles.inspector} mac-glass`}
             role={minimized ? undefined : 'dialog'}
             aria-modal={minimized ? undefined : true}
             aria-labelledby={minimized ? undefined : 'assistant-title'}
+            tabIndex={minimized ? undefined : -1}
             onClick={event => event.stopPropagation()}
+            onKeyDown={event => {
+              if (minimized || event.defaultPrevented) return
+              if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                event.stopPropagation()
+                if (mentionOpen) {
+                  setMentionOpen(false)
+                  inputRef.current?.focus()
+                } else {
+                  setOpen(false)
+                }
+              }
+              keepTaskDialogFocus(event)
+            }}
           >
             {minimized ? (
               <button
+                ref={minimizedLauncherRef}
                 type="button"
-                className="flex h-full w-full items-center justify-center rounded-full border border-[var(--accent)]/30 bg-[var(--bg-card)] text-[var(--accent)] shadow-[0_12px_28px_color-mix(in_srgb,var(--accent)_18%,transparent)] hover:bg-[var(--accent)]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                aria-haspopup="dialog"
+                className={`${overlayStyles.assistantLauncher} mac-glass flex h-full w-full items-center justify-center text-[var(--accent)] hover:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]`}
                 onClick={() => setMinimized(false)}
                 aria-label={isZh ? '展开费曼小助手' : 'Expand Feynman Assistant'}
                 data-tip={isZh ? '展开费曼小助手' : 'Expand Feynman Assistant'}
@@ -912,8 +1064,8 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
                   <Sparkles className="absolute -right-1 -top-1" size={11} strokeWidth={2.2} />
                 </span>
               </button>
-            ) : <header className="brand-dialog-header flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
-              <div className="flex items-center gap-3">
+            ) : <header className={`${overlayStyles.assistantHeader} flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)]`}>
+              <div className="flex min-w-0 items-center gap-3">
                 <span className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--accent)]/25 bg-[var(--accent)]/8 text-[var(--accent)]" aria-hidden="true">
                   <span className="relative flex h-7 w-7 items-center justify-center">
                     <BookOpen size={25} strokeWidth={2.1} />
@@ -921,29 +1073,29 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
                   </span>
                 </span>
                 <div>
-                  <h2 id="assistant-title" className="font-semibold">{isZh ? '费曼小助手' : 'Feynman Assistant'}</h2>
-                  <p className="text-xs text-[var(--text-secondary)]">{isZh ? 'AI 阅读辅助 · 按需使用当前账号资料' : 'AI reading support · uses current-account context when needed'}</p>
+                  <h2 id="assistant-title" className="text-base font-semibold leading-tight">{isZh ? '费曼小助手' : 'Feynman Assistant'}</h2>
+                  <p className="mt-1 text-xs leading-snug text-[var(--text-secondary)]">{isZh ? 'AI 阅读辅助 · 按需使用当前账号资料' : 'AI reading support · uses current-account context when needed'}</p>
                 </div>
               </div>
               <div className="flex items-center gap-1">
-                <button type="button" className="icon-button" onClick={() => setMinimized(true)} aria-label={isZh ? '收起助手' : 'Minimize assistant'} data-tip={isZh ? '收起助手' : 'Minimize assistant'}><BookOpen size={17} aria-hidden="true" /></button>
+                <button type="button" className="icon-button" onClick={() => setMinimized(true)} aria-label={isZh ? '收起助手' : 'Minimize assistant'} data-tip={isZh ? '收起助手' : 'Minimize assistant'}><Minus size={17} aria-hidden="true" /></button>
                 <button type="button" className="icon-button" onClick={() => setOpen(false)} aria-label={isZh ? '关闭助手' : 'Close assistant'} data-tip={isZh ? '关闭助手' : 'Close assistant'}><X size={18} aria-hidden="true" /></button>
               </div>
             </header>}
 
-            {!minimized && <div className="grid min-h-0 min-w-0 flex-1 md:grid-cols-[190px_minmax(0,1fr)]">
-              <section className="hidden min-h-0 border-r border-[var(--border)] bg-[var(--bg-secondary)]/50 md:flex md:flex-col">
+            {!minimized && <div className="grid min-h-0 min-w-0 flex-1 md:grid-cols-[178px_minmax(0,1fr)]">
+              <section className={`${overlayStyles.assistantSessionRail} hidden min-h-0 border-r border-[var(--border)] md:flex md:flex-col`} aria-label={isZh ? '会话' : 'Sessions'}>
                 <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-3">
-                  <span className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--text-secondary)]">{isZh ? '会话' : 'Sessions'}</span>
+                  <span className="text-xs font-semibold text-[var(--text-secondary)]">{isZh ? '会话' : 'Sessions'}</span>
                   <button type="button" className="icon-button" onClick={() => void handleNewSession()} aria-label={isZh ? '新建会话' : 'New session'} data-tip={isZh ? '新建会话' : 'New session'}><Plus size={17} aria-hidden="true" /></button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto p-2">
                   {sessions.length === 0 && <p className="px-2 py-4 text-xs leading-5 text-[var(--text-secondary)]">{isZh ? '还没有会话，发送第一条消息开始。' : 'No sessions yet. Send a message to begin.'}</p>}
                   {sessions.map(session => (
                     <div key={session.id} className={`group mb-1 flex items-center gap-1 rounded-lg px-2 py-2 text-sm ${session.id === activeSessionId ? 'bg-[var(--accent)]/15 text-[var(--accent)]' : 'hover:bg-[var(--bg-secondary)]'}`}>
-                      <button type="button" onClick={() => setActiveSessionId(session.id)} className="min-w-0 flex-1 truncate text-left">{session.title}</button>
-                      <button type="button" onClick={() => beginRename(session)} className="icon-button h-8 w-8 opacity-0 group-hover:opacity-100" aria-label={isZh ? `重命名${session.title}` : `Rename ${session.title}`} data-tip={isZh ? '重命名' : 'Rename'}><Pencil size={14} aria-hidden="true" /></button>
-                      <button type="button" onClick={() => void handleDeleteSession(session)} className="icon-button h-8 w-8 opacity-0 group-hover:opacity-100" aria-label={isZh ? `删除${session.title}` : `Delete ${session.title}`} data-tip={isZh ? '删除' : 'Delete'}><Trash2 size={14} aria-hidden="true" /></button>
+                      <button type="button" onClick={() => activateSession(session.id)} aria-current={session.id === activeSessionId ? true : undefined} className="min-h-8 min-w-0 flex-1 truncate text-left" title={session.title}>{session.title}</button>
+                      <button type="button" onClick={() => beginRename(session)} className="icon-button h-8 w-8 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(pointer:coarse)]:opacity-100" aria-label={isZh ? `重命名${session.title}` : `Rename ${session.title}`} data-tip={isZh ? '重命名' : 'Rename'}><Pencil size={14} aria-hidden="true" /></button>
+                      <button type="button" onClick={() => void handleDeleteSession(session)} className="icon-button h-8 w-8 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(pointer:coarse)]:opacity-100" aria-label={isZh ? `删除${session.title}` : `Delete ${session.title}`} data-tip={isZh ? '删除' : 'Delete'}><Trash2 size={14} aria-hidden="true" /></button>
                     </div>
                   ))}
                 </div>
@@ -953,7 +1105,7 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
                 <div className="flex items-center gap-1 border-b border-[var(--border)] px-2 py-2 sm:gap-2 sm:px-4 md:hidden">
                   <select
                     value={activeSessionId || ''}
-                    onChange={event => setActiveSessionId(event.target.value || null)}
+                    onChange={event => activateSession(event.target.value || null)}
                     className="input-field min-h-11 min-w-0 flex-1 py-1.5 text-base"
                     aria-label={isZh ? '选择会话' : 'Select session'}
                   >
@@ -966,13 +1118,13 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
                 </div>
                 {renamingId && (
                   <div className="flex gap-2 border-b border-[var(--border)] p-3">
-                    <input value={renameValue} onChange={event => setRenameValue(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void commitRename() }} className="input-field min-h-10 py-2 text-sm" aria-label={isZh ? '会话名称' : 'Session name'} autoFocus />
+                    <input value={renameValue} onChange={event => setRenameValue(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) void commitRename() }} className="input-field min-h-10 py-2 text-sm" aria-label={isZh ? '会话名称' : 'Session name'} autoFocus />
                     <button type="button" className="btn-primary min-h-10 px-3 text-sm" onClick={() => void commitRename()}>{isZh ? '保存' : 'Save'}</button>
                   </div>
                 )}
-                <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-3 py-4 sm:px-4">
-                  {!activeSession?.messages.length && (
-                    <div className="mx-auto mt-12 max-w-sm text-center">
+                <div className={`${overlayStyles.assistantThread} min-h-0 min-w-0 flex-1 overflow-y-auto px-3 py-4 sm:px-4`} role="log" aria-label={isZh ? '会话消息' : 'Conversation messages'}>
+                  {!activeSession?.messages.length && !proactiveNudge && (
+                    <div className="mx-auto mt-4 max-w-sm text-center sm:mt-8">
                       <span className="relative mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-[var(--accent)]/25 bg-[var(--accent)]/8 text-[var(--accent)]" aria-hidden="true">
                         <BookOpen size={29} strokeWidth={2.1} />
                         <Sparkles className="absolute right-1 top-1" size={12} strokeWidth={2.2} />
@@ -986,7 +1138,7 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
                       <div key={message.id} className={`group flex min-w-0 ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                         <div className={`flex min-w-0 max-w-[92%] flex-col gap-1 ${message.role === 'user' ? 'items-end' : 'items-start'}`}>
                           <div
-                            className={`assistant-message-bubble min-w-0 max-w-full overflow-hidden rounded-xl px-3 py-2 text-sm leading-6 ${message.role === 'user' ? 'border border-[var(--accent)]/25 bg-[var(--accent)]/10' : 'border border-[var(--border)] bg-[var(--bg-card)]'}`}
+                            className={`assistant-message-bubble min-w-0 max-w-full overflow-hidden rounded-2xl px-3 py-2 text-sm leading-6 ${message.role === 'user' ? 'border border-[var(--accent)]/25 bg-[var(--accent)]/10' : 'mac-surface border border-[var(--border)]'}`}
                             onClick={event => handleInlineSourceClick(event, message.sources)}
                           >
                             <MarkdownRenderer
@@ -1017,12 +1169,21 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
                         </div>
                       </div>
                     )}
-                    {busy && <div className="flex items-center gap-2 text-sm text-[var(--text-secondary)]"><Sparkles size={15} className="animate-pulse" aria-hidden="true" />{isZh ? '助手正在思考…' : 'Thinking…'}</div>}
+                    {busy && <div role="status" className="flex items-center gap-2 text-sm text-[var(--text-secondary)]"><Sparkles size={15} className="motion-safe:animate-pulse" aria-hidden="true" />{isZh ? '助手正在思考…' : 'Thinking…'}</div>}
                     <div ref={messagesEndRef} />
                   </div>
                 </div>
-                {error && <div role="alert" className="mx-4 mb-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-800 dark:text-amber-200">{error}</div>}
-                <div className="border-t border-[var(--border)] p-2.5 sm:p-3">
+                {practiceOpening && <p role="status" className="mx-4 mb-2 text-xs text-[var(--text-secondary)]">{isZh ? '正在打开独立练习会话…' : 'Opening a separate practice session…'}</p>}
+                {error && <div role="alert" className="mx-4 mb-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-800 dark:text-amber-200">
+                  {error}
+                  {practiceRequest && !practiceOpening && <button type="button" onClick={() => requestAssistantOpen(practiceRequest)} className="ml-2 inline-flex min-h-11 items-center font-medium underline">{isZh ? '重试打开练习' : 'Retry opening practice'}</button>}
+                </div>}
+                <div className={`${overlayStyles.assistantComposer} shrink-0 border-t border-[var(--border)] p-2.5 sm:p-3`}>
+                  {practiceReturnTarget && (practiceReturnTarget.sessionId || practiceReturnTarget.hasDraft) && (
+                    <button type="button" onClick={() => activateSession(practiceReturnTarget.sessionId && sessions.some(session => session.id === practiceReturnTarget.sessionId) ? practiceReturnTarget.sessionId : null)} className="mb-2 inline-flex min-h-11 items-center gap-1.5 text-xs text-[var(--accent)]">
+                      <RotateCcw size={14} aria-hidden="true" />{isZh ? '返回之前的草稿' : 'Return to previous draft'}
+                    </button>
+                  )}
                   {activeSession?.summary && !editingMessageId && (
                     <p className="mb-2 flex items-center gap-1.5 text-xs text-[var(--text-secondary)]"><RotateCcw size={13} aria-hidden="true" />{isZh ? '较早对话已自动压缩用于控制 Token 消耗，完整会话仍可在账号中心查看。' : 'Earlier turns were compacted to control token usage; the full session remains available in Account Center.'}</p>
                   )}
@@ -1032,7 +1193,7 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
                         <p className="flex items-center gap-1.5 text-xs font-medium text-[var(--accent)]"><RotateCcw size={14} aria-hidden="true" />{isZh ? '编辑消息并重发' : 'Edit and resend'}</p>
                         <button type="button" onClick={cancelEditMessage} className="icon-button h-8 w-8" aria-label={isZh ? '取消编辑' : 'Cancel edit'} data-tip={isZh ? '取消编辑' : 'Cancel edit'}><X size={15} aria-hidden="true" /></button>
                       </div>
-                      <textarea value={editValue} onChange={event => setEditValue(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void handleEditResend() } }} className="input-field min-h-20 resize-y py-2 text-sm" aria-label={isZh ? '编辑中的消息' : 'Message being edited'} disabled={busy} autoFocus />
+                      <textarea value={editValue} onChange={event => setEditValue(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void handleEditResend() } }} className="input-field min-h-20 resize-y py-2 text-sm" aria-label={isZh ? '编辑中的消息' : 'Message being edited'} disabled={busy} autoFocus />
                       <div className="mt-2 flex justify-end gap-2">
                         <button type="button" onClick={cancelEditMessage} className="btn-secondary min-h-9 px-3 py-1.5 text-xs">{isZh ? '取消' : 'Cancel'}</button>
                         <button type="button" onClick={() => void handleEditResend()} disabled={busy || !editValue.trim()} className="btn-primary min-h-9 px-3 py-1.5 text-xs"><RotateCcw size={14} aria-hidden="true" />{isZh ? '重发' : 'Resend'}</button>
@@ -1053,17 +1214,23 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
                           requestAssistantLogin(isZh ? '登录后，费曼小助手才能使用你自己的书籍和学习记录。' : 'Sign in so Feynman Assistant can use your own books and learning records.')
                           return
                         }
+                        returnFocusRef.current = null
+                        setOpen(false)
                         onOpenSettings?.()
                       }}>{!hasSignedInAccount ? (isZh ? '登录账号' : 'Sign in') : (isZh ? '去设置' : 'Open Settings')}</button>}
                     </div>
                   )}
-                  {draftSource && (
-                    <div className="mb-2 flex items-center gap-2 rounded-lg border border-[var(--accent)]/25 bg-[var(--accent)]/5 px-3 py-2 text-xs text-[var(--text-secondary)]">
+                  {assistantProvider === 'tokendance' && (
+                    <p className="mb-2 text-xs leading-5 text-[var(--text-secondary)]">{isZh ? 'AI 使用你自行配置的 TokenDance，调用费用由你的 TokenDance 账户承担，实际费用以平台账单为准。' : 'AI uses your own TokenDance configuration. Charges apply to your TokenDance account according to its billing.'}</p>
+                  )}
+                  {effectiveDraftSource && (
+                    <div className={`${overlayStyles.assistantContext} mb-2 flex items-center gap-2 rounded-lg bg-[var(--accent)]/5 px-3 py-2 text-xs text-[var(--text-secondary)]`}>
                       <BookOpen size={14} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-                      <span className="min-w-0 flex-1 truncate">{isZh ? '已带入选中内容：' : 'Selected context: '}{draftSource.title}</span>
+                      <span className="min-w-0 flex-1 truncate">{isZh ? '已带入选中内容：' : 'Selected context: '}{effectiveDraftSource.title}</span>
                       <button type="button" className="icon-button h-8 w-8 shrink-0" onClick={() => {
                         setDraftSource(null)
                         setRequestedBookId(null)
+                        if (activeSessionId) setPracticeSources(current => ({ ...current, [activeSessionId]: null }))
                       }} aria-label={isZh ? '移除选中内容' : 'Remove selected context'} data-tip={isZh ? '移除选中内容' : 'Remove selected context'}><X size={14} aria-hidden="true" /></button>
                     </div>
                   )}
@@ -1084,45 +1251,47 @@ export default function AssistantWorkspace({ lang, settings, books, onOpenSettin
                       ))}
                     </div>
                   )}
-                  <div className="relative rounded-xl border border-[var(--border)] bg-[var(--bg-card)] shadow-sm transition-colors focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/15">
+                  <div className="relative rounded-xl border border-[var(--border)] bg-[var(--mac-surface,var(--bg-card))] shadow-sm transition-colors focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/15">
                     {mentionOpen && (
-                      <div id="assistant-book-mentions" className="absolute bottom-full left-0 z-20 mb-2 max-h-52 w-[min(22rem,calc(100vw-3rem))] overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] p-1 shadow-xl" role="listbox" aria-label={isZh ? '选择书籍' : 'Choose a book'}>
+                      <div id="assistant-book-mentions" className="max-h-[min(9rem,25dvh)] overflow-y-auto rounded-t-xl border-b border-[var(--border)] bg-[var(--bg-secondary)] p-1" role="listbox" aria-label={isZh ? '选择书籍' : 'Choose a book'}>
                         {mentionBooks.length ? mentionBooks.map((book, index) => (
                           <button key={book.id} type="button" role="option" aria-selected={index === mentionIndex} onMouseDown={event => event.preventDefault()} onClick={() => insertBookMention(book)} className={`flex min-h-11 w-full items-center rounded-md px-3 text-left text-sm ${index === mentionIndex ? 'bg-[var(--accent)]/15 text-[var(--accent)]' : 'hover:bg-[var(--bg-secondary)]'}`}>{book.name}</button>
                         )) : <p className="px-3 py-3 text-sm text-[var(--text-secondary)]">{isZh ? '没有匹配的书籍' : 'No matching books'}</p>}
                       </div>
                     )}
                     <input ref={fileInputRef} type="file" hidden accept={SUPPORTED_FILE_TYPES.join(',')} onChange={event => void handleFileUpload(event.target.files?.[0])} />
-                    <AssistantMarkdownEditor
-                      ref={inputRef}
-                      value={draft}
-                      onChange={setDraft}
-                      onMentionChange={query => {
-                        setMentionQuery(query)
-                        setMentionOpen(Boolean(query))
-                      }}
-                      onSubmit={markdown => void handleSend(markdown)}
-                      onMoveMention={direction => setMentionIndex(index => (index + direction + mentionBooks.length) % mentionBooks.length)}
-                      onSelectMention={() => insertBookMention(mentionBooks[mentionIndex] || mentionBooks[0])}
-                      mentionOpen={mentionOpen}
-                      mentionCount={mentionBooks.length}
-                      disabled={busy}
-                      placeholder={isZh ? '向费曼小助手提问…' : 'Ask Feynman Assistant…'}
-                      ariaLabel={isZh ? '输入消息' : 'Message'}
-                      ariaControls={mentionOpen ? 'assistant-book-mentions' : undefined}
-                    />
+                    <div className="relative">
+                      <AssistantMarkdownEditor
+                        ref={inputRef}
+                        value={draft}
+                        onChange={setDraft}
+                        onMentionChange={query => {
+                          setMentionQuery(query)
+                          setMentionOpen(Boolean(query))
+                        }}
+                        onSubmit={markdown => void handleSend(markdown)}
+                        onMoveMention={direction => setMentionIndex(index => (index + direction + mentionBooks.length) % mentionBooks.length)}
+                        onSelectMention={() => insertBookMention(mentionBooks[mentionIndex] || mentionBooks[0])}
+                        mentionOpen={mentionOpen}
+                        mentionCount={mentionBooks.length}
+                        disabled={busy}
+                        placeholder={isZh ? '向费曼小助手提问…' : 'Ask Feynman Assistant…'}
+                        ariaLabel={isZh ? '输入消息' : 'Message'}
+                        ariaControls={mentionOpen ? 'assistant-book-mentions' : undefined}
+                      />
+                    </div>
                     <div className="flex min-h-12 items-center justify-between gap-2 px-2 pb-2">
                       <div className="flex min-w-0 items-center gap-1">
                         <button type="button" onClick={openBookMentions} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--accent)]" aria-label={isZh ? '选择书籍并加载学习记录' : 'Choose a book and load learning history'} data-tip={isZh ? '选择书籍并加载学习记录' : 'Choose a book and load learning history'}>
                           <AtSign size={17} aria-hidden="true" />{isZh ? '书籍' : 'Book'}
                         </button>
                         <button type="button" onClick={() => fileInputRef.current?.click()} disabled={busy || parsingFile} className="icon-button shrink-0" aria-label={isZh ? '上传参考文件' : 'Upload a reference file'} data-tip={isZh ? '上传 PDF、DOCX、TXT、Markdown 或 JSON 参考文件' : 'Upload a PDF, DOCX, TXT, Markdown, or JSON reference file'}><Paperclip size={18} aria-hidden="true" /></button>
-                        {parsingFile && <span className="truncate text-xs text-[var(--text-secondary)]">{isZh ? '正在读取文件…' : 'Reading file…'}</span>}
+                        {parsingFile && <span role="status" className="truncate text-xs text-[var(--text-secondary)]">{isZh ? '正在读取文件…' : 'Reading file…'}</span>}
                       </div>
                       <button type="button" onClick={() => void handleSend()} disabled={busy || !draft.trim()} className="assistant-send-button h-11 w-11" aria-label={isZh ? '发送消息' : 'Send message'} data-tip={isZh ? '发送消息' : 'Send message'}><ArrowUp size={19} strokeWidth={2.5} aria-hidden="true" /></button>
                     </div>
                   </div>
-                  <p className="mt-2 flex items-start justify-center gap-1.5 pb-[max(0px,env(safe-area-inset-bottom))] text-center text-[11px] leading-4 text-[var(--text-secondary)]">
+                  <p className="mt-2 flex items-start justify-center gap-1.5 text-center text-[11px] leading-4 text-[var(--text-secondary)]">
                     <ShieldAlert size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
                     <span>{isZh ? 'AI 生成内容可能存在错误，请核实重要信息。附件仅用于当前会话。' : 'AI-generated content may be inaccurate. Verify important information. Attachments stay in this session.'}</span>
                   </p>

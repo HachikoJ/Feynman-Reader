@@ -37,7 +37,7 @@ export default function AITaskStatus({ lang }: { lang: Language }) {
   const hasResumableBookAnalysis = state.activeTasks.some(task => isResumableBookAnalysis(task.task))
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-lg border border-[var(--accent)]/40 bg-[var(--bg-card)] px-4 py-3 shadow-xl">
+    <div className="mac-task-status fixed bottom-4 right-4 z-50 flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-lg border border-[var(--accent)]/40 bg-[var(--bg-card)] px-4 py-3 shadow-xl">
       <LoaderCircle size={19} className="shrink-0 animate-spin text-[var(--accent)]" aria-hidden="true" />
       <div className="min-w-0">
         <p role="status" className="truncate text-sm font-medium">{state.activeTasks.length > 1

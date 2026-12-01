@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, type CSSProperties } from 'react'
 import type OpenAI from 'openai'
 import { logger } from '@/lib/logger'
 import { Book, BookAnalysisTask, BookBookmark, NoteRecord, AppSettings, addQuoteFromSelection, updateBook, addPracticeRecord, deletePracticeRecord, flushPendingStoreWrites, getBook, isQAPracticeRecordComplete, reloadBookFromPersistence } from '@/lib/store'
@@ -25,6 +25,7 @@ import BookReader, {
   ReaderHighlightPatch
 } from './BookReader'
 import HighlightImportDialog from './HighlightImportDialog'
+import QuickPractice, { type QuickPracticeSelection } from './QuickPractice'
 import {
   clampCompletedPhaseCount,
   completePhase,
@@ -44,6 +45,7 @@ import { READING_STEP_HISTORY_KEY } from '@/lib/appRoutes'
 import type { AssistantSourceTarget } from '@/lib/assistantSources'
 import { createSelectionSource } from '@/lib/selectionSources'
 import SelectableContent from './SelectableContent'
+import styles from './ReadingWorkspace.module.css'
 
 interface Props {
   book: Book
@@ -57,6 +59,19 @@ interface Props {
 }
 
 type TabType = 'reader' | 'phase' | 'practice' | 'notes' | 'recommendations'
+
+const readingModes: Array<{
+  key: TabType
+  icon: AppIconName
+  zh: [full: string, compact: string]
+  en: [full: string, compact: string]
+}> = [
+  { key: 'reader', icon: 'bookOpen', zh: ['阅读原文', '原文'], en: ['Read', 'Read'] },
+  { key: 'phase', icon: 'library', zh: ['阶段学习', '学习'], en: ['Learning', 'Learn'] },
+  { key: 'notes', icon: 'note', zh: ['我的笔记', '笔记'], en: ['Notes', 'Notes'] },
+  { key: 'practice', icon: 'graduation', zh: ['费曼实践', '练习'], en: ['Practice', 'Practice'] },
+  { key: 'recommendations', icon: 'bookOpen', zh: ['相关推荐', '推荐'], en: ['Recommendations', 'Related'] }
+]
 
 type ReadingStepHistoryState = {
   [READING_STEP_HISTORY_KEY]?: true
@@ -175,6 +190,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
   const [noteError, setNoteError] = useState<string | null>(null)
   const [bookmarkSaving, setBookmarkSaving] = useState(false)
   const [showHighlightImport, setShowHighlightImport] = useState(false)
+  const [quickPractice, setQuickPractice] = useState<{ noteId?: string; selection?: QuickPracticeSelection } | null>(null)
   const [readerFocusChapter, setReaderFocusChapter] = useState<number | null>(null)
   const [readerFocusOffset, setReaderFocusOffset] = useState<number | null>(null)
   const [noteSourceFilter, setNoteSourceFilter] = useState<'all' | 'reading' | 'import' | 'manual'>('all')
@@ -1185,7 +1201,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
 
   return (
     <SelectableContent
-      className="max-w-4xl mx-auto"
+      className={styles.workspace}
       lang={lang}
       source={bookSelectionSource}
       onSaveSelection={handleQuoteSelected}
@@ -1193,10 +1209,9 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
     >
       <div data-reading-source-kind="book" data-reading-source-id={book.id}>
       {/* Header */}
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className={styles.bookHeader}>
         <div className="min-w-0">
-          <p className="text-[var(--text-secondary)] text-sm">{t(lang, 'reading.currentBook')}</p>
-          <h1 className="text-2xl font-bold">《{book.name}》</h1>
+          <h1 className={styles.bookTitle}>《{book.name}》</h1>
           {book.isSample && (
             <p className="mt-1 text-xs text-[var(--accent)]">
               {lang === 'zh' ? '系统示例学习档案 · 不计入个人学习记录' : 'System sample learning record · separate from your personal records'}
@@ -1222,64 +1237,43 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
             </p>
           )}
         </div>
-        <div className="flex shrink-0 flex-wrap justify-end gap-2 self-end sm:self-auto">
-          <button onClick={() => setShowBookOrganizer(true)} className="btn-secondary flex items-center gap-2 text-sm py-2">
+        <div className={styles.bookActions}>
+          <button onClick={() => setShowBookOrganizer(true)} className="btn-secondary flex min-h-11 items-center gap-2 text-sm py-2">
             <AppIcon name="bookMarked" tone="violet" size={17} />
             {lang === 'zh' ? '整理' : 'Organize'}
           </button>
-          <button onClick={onBack} className="btn-secondary flex items-center gap-2 text-sm py-2"><AppIcon name="arrowLeft" size={17} />{t(lang, 'reading.changeBook')}</button>
+          <button onClick={onBack} className={`btn-secondary flex min-h-11 items-center gap-2 text-sm py-2 ${styles.bookBack}`}><AppIcon name="arrowLeft" size={17} />{t(lang, 'reading.changeBook')}</button>
         </div>
       </div>
 
-      {/* Tabs */}
-      <div ref={readingTabsRef} className="mb-6 grid scroll-mt-24 grid-cols-5 gap-1 rounded-xl bg-[var(--bg-secondary)] p-1 sm:gap-2">
-        {[
-          { key: 'reader' as TabType, label: lang === 'zh' ? '阅读原文' : 'Read', mobileLabel: lang === 'zh' ? '原文' : 'Read', icon: 'bookOpen' as AppIconName, tone: 'cyan' as const },
-          { key: 'phase' as TabType, label: lang === 'zh' ? '阶段学习' : 'Learning', mobileLabel: lang === 'zh' ? '阶段学习' : 'Learn', icon: 'library' as AppIconName, tone: 'blue' as const },
-          { key: 'practice' as TabType, label: lang === 'zh' ? '费曼实践' : 'Practice', mobileLabel: lang === 'zh' ? '费曼实践' : 'Practice', icon: 'graduation' as AppIconName, tone: 'green' as const },
-          { key: 'notes' as TabType, label: lang === 'zh' ? '我的笔记' : 'Notes', mobileLabel: lang === 'zh' ? '我的笔记' : 'Notes', icon: 'note' as AppIconName, tone: 'amber' as const },
-          { key: 'recommendations' as TabType, label: lang === 'zh' ? '相关推荐' : 'Recommendations', mobileLabel: lang === 'zh' ? '相关推荐' : 'Related', icon: 'bookOpen' as AppIconName, tone: 'violet' as const }
-        ].map(tab => (
+      <div
+        ref={readingTabsRef}
+        className={styles.modeSelector}
+        role="group"
+        aria-label={lang === 'zh' ? '阅读与学习' : 'Reading and learning'}
+        style={{ '--active-mode': readingModes.findIndex(mode => mode.key === activeTab) } as CSSProperties}
+      >
+        {readingModes.map(mode => (
           <button
-            key={tab.key}
-            data-testid={`reading-tab-${tab.key}`}
-            aria-label={tab.label}
-            onClick={() => handleTabChange(tab.key)}
-            className={`flex min-w-0 items-center justify-center rounded-lg px-1 py-3 text-xs transition-all sm:gap-2 sm:px-2 sm:text-sm ${
-              activeTab === tab.key 
-                ? 'bg-[var(--accent)] text-white' 
-                : 'hover:bg-[var(--bg-card)]'
-            }`}
+            type="button"
+            key={mode.key}
+            data-testid={`reading-tab-${mode.key}`}
+            aria-label={mode[lang][0]}
+            aria-pressed={activeTab === mode.key}
+            onClick={() => handleTabChange(mode.key)}
+            className={styles.modeButton}
           >
-            <AppIcon name={tab.icon} tone={activeTab === tab.key ? 'inherit' : tab.tone} size={18} className="hidden sm:block" />
-            <span className="whitespace-nowrap sm:hidden">{tab.mobileLabel}</span>
-            <span className="hidden whitespace-nowrap sm:inline">{tab.label}</span>
+            <AppIcon name={mode.icon} size={17} className="hidden md:block" />
+            <span className="whitespace-nowrap sm:hidden">{mode[lang][1]}</span>
+            <span className="hidden whitespace-nowrap sm:inline">{mode[lang][0]}</span>
           </button>
         ))}
       </div>
 
       {/* Reader Tab：原文阅读 + 划线；这些记录可增强费曼练习，但不是前置条件。 */}
       {activeTab === 'reader' && (
-        <div className="animate-fade-in">
-          <div className="card mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <h2 className="flex items-center gap-2 text-lg font-bold">
-                <AppIcon name="bookOpen" tone="cyan" size={20} />
-                {lang === 'zh' ? '阅读原文' : 'Read the source'}
-              </h2>
-              <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                {lang === 'zh'
-                  ? '你可以在这里阅读原文；划线、书签与笔记会保存在书中，并帮助 AI 更贴合你的阅读过程。'
-                  : 'You can read the source here. Highlights, bookmarks, and notes stay with the book and help AI adapt to your reading process.'}
-              </p>
-            </div>
-            <span className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-lg bg-[var(--bg-secondary)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)] sm:self-auto">
-              <AppIcon name="note" tone="amber" size={14} />
-              {lang === 'zh'
-                ? `${(book.noteRecords || []).filter(record => record.quote).length} 条划线 · ${(book.bookmarks || []).length} 个书签`
-                : `${(book.noteRecords || []).filter(record => record.quote).length} highlights · ${(book.bookmarks || []).length} bookmarks`}
-            </span>
-          </div>
+        <div className={styles.modeContent}>
+          <h2 className="sr-only">{lang === 'zh' ? '阅读原文' : 'Read the source'}</h2>
           <BookReader
             book={book}
             lang={lang}
@@ -1292,13 +1286,14 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
             focusChapterIndex={readerFocusChapter}
             focusOffset={readerFocusOffset}
             onProgressSaved={handleBookUpdate}
+            onPracticeSelection={selection => setQuickPractice({ selection })}
           />
         </div>
       )}
 
       {/* Phase Tab */}
       {activeTab === 'phase' && (
-        <div className="animate-fade-in">
+        <div className={styles.modeContent}>
           {/* 如果还没开始分析，显示开始按钮 */}
           {Object.keys(responses).length === 0 && !analysisRunning && (
             <div className="card text-center py-16">
@@ -1512,7 +1507,17 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
 
       {/* Practice Tab */}
       {activeTab === 'practice' && (
-        <div className="animate-fade-in space-y-6">
+        <div className={`${styles.modeContent} space-y-6`}>
+          <section className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-5">
+            <div>
+              <h2 className="font-semibold">{lang === 'zh' ? '从一个知识点开始' : 'Start with one idea'}</h2>
+              <p className="mt-1 text-sm text-[var(--text-secondary)]">{lang === 'zh' ? '选一条笔记，用几句话讲讲理解，再逐轮追问与修正。' : 'Choose a note, explain it in a few sentences, then explore and refine it.'}</p>
+            </div>
+            <button type="button" onClick={() => setQuickPractice({})} className="btn-primary min-h-11 gap-2">
+              <AppIcon name="graduation" size={18} />
+              {lang === 'zh' ? '讲清一个知识点' : 'Explain one idea'}
+            </button>
+          </section>
           {/* 成绩概览卡片 */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* 教学模拟成绩 */}
@@ -1705,6 +1710,10 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                 <p className="text-[var(--text-secondary)]">{t(lang, 'practice.subtitle')}</p>
               </div>
             </div>
+
+            <p className="mb-4 text-xs leading-5 text-[var(--text-secondary)]">{lang === 'zh'
+              ? 'AI 评估需自行配置 TokenDance API Key，调用费用由你的 TokenDance 账户承担，实际费用以平台账单为准。'
+              : 'Configure your own TokenDance API key for AI evaluation. Charges apply to your TokenDance account according to its billing.'}</p>
 
               <>
                 <div className="mb-4 rounded-xl border border-[var(--border)] bg-[var(--bg-secondary)] p-3">
@@ -1948,7 +1957,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
 
       {/* Notes Tab */}
       {activeTab === 'notes' && (
-        <div className="animate-fade-in">
+        <div className={styles.modeContent}>
           <div className="card mb-6">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <h2 className="flex items-center gap-2 text-xl font-bold"><AppIcon name="note" tone="amber" size={22} />{t(lang, 'practice.notes')}</h2>
@@ -2053,7 +2062,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                     saveLabel={lang === 'zh' ? '加入金句' : 'Save quote'}
                   >
                     <div data-reading-source-kind="note" data-reading-source-id={note.id}>
-                    <div className="flex items-center justify-between mb-2">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <span className={`shrink-0 rounded px-2 py-1 text-xs ${
                           note.source === 'reading'
@@ -2082,7 +2091,10 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                           {new Date(note.createdAt).toLocaleString()}
                         </span>
                       </div>
-                      <div className="flex shrink-0 items-center gap-3">
+                      <div className="flex shrink-0 flex-wrap items-center gap-3">
+                        <button type="button" onClick={() => setQuickPractice({ noteId: note.id })} className="min-h-11 text-sm font-medium text-[var(--accent)]">
+                          {lang === 'zh' ? '讲清这条笔记' : 'Explain this note'}
+                        </button>
                         {book.documentContent && (
                           (typeof note.chapterIndex === 'number' && note.chapterIndex >= 0)
                           || (typeof note.offset === 'number' && Number.isFinite(note.offset))
@@ -2198,7 +2210,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
 
       {/* Recommendations Tab */}
       {activeTab === 'recommendations' && (
-        <div className="animate-fade-in" data-reading-source-kind="recommendation" data-reading-source-id={book.id}>
+        <div className={styles.modeContent} data-reading-source-kind="recommendation" data-reading-source-id={book.id}>
           {book.status !== 'finished' ? (
             <div className="card text-center py-16">
               <AppIcon name="lock" tone="muted" size={56} className="mx-auto mb-4" />
@@ -2261,9 +2273,20 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
               setBook(updatedBook)
               setNoteRecords(updatedBook.noteRecords || [])
             }
-            onBack()
+            handleTabChange('notes')
+            setQuickPractice({})
           }}
           onClose={() => setShowHighlightImport(false)}
+        />
+      )}
+
+      {quickPractice && (
+        <QuickPractice
+          book={book}
+          lang={lang}
+          initialNoteId={quickPractice.noteId}
+          selection={quickPractice.selection}
+          onClose={() => setQuickPractice(null)}
         />
       )}
 

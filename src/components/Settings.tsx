@@ -1,6 +1,8 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, type ReactNode, type RefObject } from 'react'
+import styles from './PreferenceSurfaces.module.css'
+import { keepTaskDialogFocus, useTaskDialogFocus } from './useTaskDialogFocus'
 import Image from 'next/image'
 import WatchaLogo from './WatchaLogo'
 import QRCode from 'qrcode'
@@ -80,6 +82,7 @@ import { deepSeekSunsetMessage, isDeepSeekOfficialEnabled, isTokenDanceEnabled, 
 import { DEEPSEEK_OFFICIAL_CHANNEL_SUNSET } from '@/lib/deepseek'
 import { isAIConfigurationComplete } from '@/lib/startupPrompt'
 import { useAccountAccess } from './AuthGuard'
+import { DEFAULT_READER_FONT_SIZE, MIN_READER_FONT_SIZE, MAX_READER_FONT_SIZE, readReaderFontSize, storeReaderFontSize } from '@/lib/readingAppearance'
 
 // Keep tests and older integrations that mock the store without the scoped
 // helper working; production uses the settings-only queue.
@@ -101,6 +104,47 @@ interface Props {
   focusApiConfigurationRequest?: number
   onBackupCompleted?: () => void
   onOpenMigrationNotice?: () => void
+  appearanceControls?: ReactNode
+}
+
+function PreferenceDialog({ children, className, label, labelledBy, initialFocus, onClose, priority }: {
+  children: ReactNode
+  className: string
+  label?: string
+  labelledBy?: string
+  initialFocus?: RefObject<HTMLElement>
+  onClose: () => void
+  priority?: boolean
+}) {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useTaskDialogFocus(dialogRef, initialFocus)
+
+  return (
+    <div className={priority ? 'modal-overlay z-[60]' : 'modal-overlay'} onClick={event => {
+      if (event.target === event.currentTarget) onClose()
+    }}>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        aria-labelledby={labelledBy}
+        tabIndex={-1}
+        className={`modal-content mac-dialog ${className}`}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.defaultPrevented) {
+            event.preventDefault()
+            event.stopPropagation()
+            onClose()
+          } else {
+            keepTaskDialogFocus(event)
+          }
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  )
 }
 
 export default function Settings({
@@ -108,7 +152,8 @@ export default function Settings({
   openDataManagement = false,
   focusApiConfigurationRequest = 0,
   onBackupCompleted,
-  onOpenMigrationNotice
+  onOpenMigrationNotice,
+  appearanceControls
 }: Props) {
   const { checking: checkingAccount, hasSignedInAccount, requestLogin } = useAccountAccess()
   const watchaOAuthEnabled = process.env.NEXT_PUBLIC_FEYNMAN_WATCHA_OAUTH_ENABLED === 'true'
@@ -124,6 +169,7 @@ export default function Settings({
     quotes: [],
     quotesInitialized: false
   })
+  const [readerFontSize, setReaderFontSize] = useState(DEFAULT_READER_FONT_SIZE)
   const [showKey, setShowKey] = useState(false)
   const [saved, setSaved] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -221,6 +267,10 @@ export default function Settings({
       : watchaOAuthEnabled ? `Sign in with Watcha first. After sign-in, you can configure a ${providerLabel} API key and save it encrypted to the current account.` : `Sign in first. After sign-in, you can configure a ${providerLabel} API key and save it encrypted to the current account.`, '/?view=settings')
     return false
   }
+
+  useEffect(() => {
+    setReaderFontSize(readReaderFontSize())
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -1116,6 +1166,10 @@ export default function Settings({
     })
   }
 
+  const closeConsentPolicy = () => {
+    if (!updatingAiPrivacy) setShowConsentPolicy(false)
+  }
+
   const handleConsentChange = (checked: boolean) => {
     if (!requireAccountForApi()) return
     if (!checked) {
@@ -1205,44 +1259,14 @@ export default function Settings({
   const customCount = settings.quotes.filter(q => !q.isPreset).length
 
   return (
-    <div className="max-w-4xl mx-auto">
-      <div className="flex items-center justify-between gap-4 mb-4">
-        <h1 className="text-2xl font-bold">{t(lang, 'settings.title')}</h1>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => handleLanguageChange(lang === 'zh' ? 'en' : 'zh')}
-            disabled={savingQuickSetting || saving || updatingAiPrivacy}
-            className="flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--border)] text-[var(--accent)] hover:bg-[var(--bg-secondary)]"
-            aria-label={lang === 'zh' ? 'Switch to English' : '切换至中文'}
-            data-tip={lang === 'zh' ? 'Switch to English' : '切换至中文'}
-          >
-            <Languages size={18} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={() => void persistQuickSetting('theme', settings.theme === 'dark' ? 'light' : 'dark')}
-            disabled={savingQuickSetting || saving || updatingAiPrivacy}
-            className="flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--border)] text-amber-500 hover:bg-[var(--bg-secondary)]"
-            aria-label={settings.theme === 'dark'
-              ? (lang === 'zh' ? '切换至浅色主题' : 'Switch to light theme')
-              : (lang === 'zh' ? '切换至深色主题' : 'Switch to dark theme')}
-            data-tip={settings.theme === 'dark'
-              ? (lang === 'zh' ? '切换至浅色主题' : 'Switch to light theme')
-              : (lang === 'zh' ? '切换至深色主题' : 'Switch to dark theme')}
-          >
-            {settings.theme === 'dark'
-              ? <Sun size={18} aria-hidden="true" />
-              : <Moon size={18} aria-hidden="true" />}
-          </button>
-        </div>
-      </div>
+    <div className={styles.settingsPage}>
+      <h1 className={`${styles.pageTitle} mb-6`}>{t(lang, 'settings.title')}</h1>
 
       {onOpenMigrationNotice && !localOnlyMode && (
         <button
           type="button"
           onClick={onOpenMigrationNotice}
-          className="tokendance-panel mb-4 flex w-full items-start gap-3 rounded-lg p-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--bg-card)_86%,var(--text-primary)_14%)]"
+          className={`mac-surface ${styles.rowAction} mb-4 flex min-h-11 w-full items-start gap-3 p-3 text-left text-sm`}
         >
           <Megaphone size={18} className="mt-0.5 shrink-0 text-[var(--text-primary)]" aria-hidden="true" />
           <span className="min-w-0">
@@ -1267,11 +1291,85 @@ export default function Settings({
         </div>
       )}
 
-      <div className="space-y-4">
-        {/* API Key */}
-        <div className={`card p-4 ${activeProvider === 'tokendance' ? 'tokendance-surface' : ''}`}>
+      <div className={styles.settingsGroups}>
+        <section aria-labelledby="settings-appearance">
+          <h2 id="settings-appearance" className={styles.sectionTitle}>{lang === 'zh' ? '外观' : 'Appearance'}</h2>
+          <div className={`mac-surface ${styles.preferenceRows}`}>
+            <div className={styles.preferenceRow}>
+              <b>{lang === 'zh' ? '颜色模式' : 'Color mode'}</b>
+              <button
+                type="button"
+                onClick={() => void persistQuickSetting('theme', settings.theme === 'dark' ? 'light' : 'dark')}
+                disabled={savingQuickSetting || saving || updatingAiPrivacy}
+                className={`mac-glass ${styles.rowControl} ${styles.rowAction}`}
+                aria-label={settings.theme === 'dark'
+                  ? (lang === 'zh' ? '切换至浅色主题' : 'Switch to light theme')
+                  : (lang === 'zh' ? '切换至深色主题' : 'Switch to dark theme')}
+              >
+                {settings.theme === 'dark' ? <Moon size={16} aria-hidden="true" /> : <Sun size={16} aria-hidden="true" />}
+                {settings.theme === 'dark' ? (lang === 'zh' ? '深色' : 'Dark') : (lang === 'zh' ? '浅色' : 'Light')}
+              </button>
+            </div>
+            <div className={styles.preferenceRow}>
+              <b>{lang === 'zh' ? '界面语言' : 'Interface language'}</b>
+              <button
+                type="button"
+                onClick={() => handleLanguageChange(lang === 'zh' ? 'en' : 'zh')}
+                disabled={savingQuickSetting || saving || updatingAiPrivacy}
+                className={`mac-glass ${styles.rowControl} ${styles.rowAction}`}
+                aria-label={lang === 'zh' ? 'Switch to English' : '切换至中文'}
+              >
+                <Languages size={16} aria-hidden="true" />
+                {lang === 'zh' ? '简体中文' : 'English'}
+              </button>
+            </div>
+            {appearanceControls && <div className={styles.preferenceExtras}>{appearanceControls}</div>}
+          </div>
+        </section>
+
+        <section aria-labelledby="settings-reading">
+          <h2 id="settings-reading" className={styles.sectionTitle}>{lang === 'zh' ? '阅读与练习' : 'Reading and practice'}</h2>
+          <div className={`mac-surface ${styles.preferenceRows}`}>
+            <div className={styles.preferenceRow}>
+              <label htmlFor="settings-reader-font-size" className={styles.rowLabel}>{lang === 'zh' ? '正文字号' : 'Reading font size'}</label>
+              <div className={styles.rangeControl}>
+                <input
+                  id="settings-reader-font-size"
+                  type="range"
+                  min={MIN_READER_FONT_SIZE}
+                  max={MAX_READER_FONT_SIZE}
+                  value={readerFontSize}
+                  aria-valuetext={`${readerFontSize} px`}
+                  onChange={event => {
+                    const size = Number(event.currentTarget.value)
+                    if (storeReaderFontSize(size)) {
+                      setReaderFontSize(size)
+                      setQuickSettingError(null)
+                    } else {
+                      setQuickSettingError(lang === 'zh' ? '无法保存正文字号，请检查浏览器存储权限。' : 'Reading font size could not be saved. Check browser storage permissions.')
+                    }
+                  }}
+                />
+                <output htmlFor="settings-reader-font-size" aria-hidden="true">{readerFontSize} px</output>
+              </div>
+            </div>
+            {!localOnlyMode && (
+              <a href="/account?tab=quotes" className={`${styles.preferenceRow} ${styles.rowAction}`}>
+                <span className="inline-flex min-w-0 items-center gap-2.5">
+                  <Quote size={17} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                  <span><b>{lang === 'zh' ? '金句管理' : 'Quote manager'}</b><small>{lang === 'zh' ? '在账号中心整理个人金句' : 'Organize your quotes in Account Center'}</small></span>
+                </span>
+                <ArrowUpRight size={16} className="shrink-0 text-[var(--text-secondary)]" aria-hidden="true" />
+              </a>
+            )}
+          </div>
+        </section>
+
+        <section aria-labelledby="settings-ai">
+          <h2 id="settings-ai" className={styles.sectionTitle}>{lang === 'zh' ? 'AI 配置' : 'AI configuration'}</h2>
+          <div className={`mac-surface p-4 sm:p-5 ${activeProvider === 'tokendance' ? 'tokendance-surface' : ''}`}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <label className="block text-sm font-medium">{lang === 'zh' ? 'AI 接入渠道' : 'AI provider'}</label>
+            <h3 className="text-sm font-semibold">{lang === 'zh' ? 'AI 接入渠道' : 'AI provider'}</h3>
             <div className="flex flex-wrap items-center gap-2">
               <span className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold ${aiConfigurationComplete ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'}`}>
                 {aiConfigurationComplete ? <Check size={14} aria-hidden="true" /> : hasSignedInAccount ? <AlertTriangle size={14} aria-hidden="true" /> : <LogIn size={14} aria-hidden="true" />}
@@ -1292,6 +1390,13 @@ export default function Settings({
               )}
             </div>
           </div>
+          {activeProvider === 'tokendance' && (
+            <p className="mb-4 text-sm leading-6 text-[var(--text-secondary)]">
+              {lang === 'zh'
+                ? 'AI 使用你自行配置的 TokenDance API Key，调用费用由你的 TokenDance 账户承担。可先导入资料、阅读原文与整理笔记。'
+                : 'AI uses your own TokenDance API key, and usage is charged to your TokenDance account. You can start by importing materials, reading sources, and organizing notes.'}
+            </p>
+          )}
           {checkingAccount ? (
             <div className="flex min-h-28 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg-secondary)]/50 text-sm text-[var(--text-secondary)]" role="status">
               <RefreshCw size={16} className="mr-2 animate-spin" aria-hidden="true" />
@@ -1629,60 +1734,47 @@ export default function Settings({
           )}
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="card min-w-0 p-2 sm:col-span-2">
-          {!localOnlyMode ? (
-            <a href="/account?tab=data" className="flex min-h-10 items-center justify-between gap-3 rounded-md px-2 text-sm text-[var(--text-secondary)] transition hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]">
-              <span className="inline-flex min-w-0 items-center gap-2"><Database size={16} className="shrink-0 text-[var(--accent)]" aria-hidden="true" /><span className="min-w-0 break-words">{lang === 'zh' ? '账号中心 · 学习记录与备份' : 'Account Center · Records and backups'}</span></span>
-              <ArrowUpRight size={16} className="shrink-0" aria-hidden="true" />
-            </a>
-          ) : (
-            <button type="button" onClick={() => setShowDataManagement(true)} className="flex min-h-10 w-full items-center justify-between gap-3 rounded-md px-2 text-left text-sm text-[var(--text-secondary)] transition hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]">
-              <span className="inline-flex min-w-0 items-center gap-2"><Database size={16} className="shrink-0 text-[var(--accent)]" aria-hidden="true" /><span className="min-w-0"><span className="block truncate text-[var(--text-primary)]">{lang === 'zh' ? '本地数据管理' : 'Local data management'}</span><span className="mt-0.5 block truncate text-xs">{lang === 'zh' ? '管理当前浏览器中的记录与备份' : 'Manage records and backups in this browser'}</span></span></span>
-              <ArrowUpRight size={16} className="shrink-0" aria-hidden="true" />
-            </button>
-          )}
-        </div>
+        </section>
 
-        <div className="card min-w-0 p-2 sm:col-span-2">
-          <a href="/account?tab=assistant" className="flex min-h-12 items-center justify-between gap-3 rounded-md px-2 text-sm text-[var(--text-secondary)] transition hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]">
-            <span className="inline-flex min-w-0 items-center gap-2"><Sparkles size={17} className="shrink-0 text-[var(--accent)]" aria-hidden="true" /><span className="min-w-0"><span className="block font-medium text-[var(--text-primary)]">{lang === 'zh' ? '费曼小助手 · 会话与长期记忆' : 'Feynman Assistant · Sessions and memory'}</span><span className="mt-0.5 block truncate text-xs">{lang === 'zh' ? '统一在账号中心查看、导出、删除和管理记忆开关' : 'Manage sessions, exports, deletions, and memory settings in Account Center'}</span></span></span>
-            <ArrowUpRight size={16} className="shrink-0" aria-hidden="true" />
-          </a>
-        </div>
-        </div>
+        <section aria-labelledby="settings-data">
+          <h2 id="settings-data" className={styles.sectionTitle}>{lang === 'zh' ? '数据与隐私' : 'Data and privacy'}</h2>
+          <div className={`mac-surface ${styles.preferenceRows}`}>
+            {!localOnlyMode ? (
+              <a href="/account?tab=data" className={`${styles.preferenceRow} ${styles.rowAction}`}>
+                <span className="inline-flex min-w-0 items-center gap-2.5"><Database size={16} className="shrink-0 text-[var(--accent)]" aria-hidden="true" /><b>{lang === 'zh' ? '账号中心 · 学习记录与备份' : 'Account Center · Records and backups'}</b></span>
+                <ArrowUpRight size={16} className="shrink-0 text-[var(--text-secondary)]" aria-hidden="true" />
+              </a>
+            ) : (
+              <button type="button" onClick={() => setShowDataManagement(true)} className={`${styles.preferenceRow} ${styles.rowAction} w-full`}>
+                <span className="inline-flex min-w-0 items-center gap-2.5"><Database size={16} className="shrink-0 text-[var(--accent)]" aria-hidden="true" /><span><b>{lang === 'zh' ? '本地数据管理' : 'Local data management'}</b><small>{lang === 'zh' ? '管理当前浏览器中的记录与备份' : 'Manage records and backups in this browser'}</small></span></span>
+                <ArrowUpRight size={16} className="shrink-0 text-[var(--text-secondary)]" aria-hidden="true" />
+              </button>
+            )}
+            <a href="/account?tab=assistant" className={`${styles.preferenceRow} ${styles.rowAction}`}>
+              <span className="inline-flex min-w-0 items-center gap-2.5"><Sparkles size={17} className="shrink-0 text-[var(--accent)]" aria-hidden="true" /><span><b>{lang === 'zh' ? '费曼小助手 · 会话与长期记忆' : 'Feynman Assistant · Sessions and memory'}</b><small>{lang === 'zh' ? '统一在账号中心查看、导出、删除和管理记忆开关' : 'Manage sessions, exports, deletions, and memory settings in Account Center'}</small></span></span>
+              <ArrowUpRight size={16} className="shrink-0 text-[var(--text-secondary)]" aria-hidden="true" />
+            </a>
+            <a href="/privacy" className={`${styles.preferenceRow} ${styles.rowAction}`}>
+              <span className="inline-flex min-w-0 items-center gap-2.5"><FileText size={16} className="shrink-0 text-[var(--accent)]" aria-hidden="true" /><b>{lang === 'zh' ? '隐私政策' : 'Privacy Policy'}</b></span>
+              <ArrowUpRight size={16} className="shrink-0 text-[var(--text-secondary)]" aria-hidden="true" />
+            </a>
+          </div>
+        </section>
 
         {/* Save non-AI settings; AI setup has its own adjacent action above. */}
         <button
           onClick={handleSave}
           disabled={saving || updatingAiPrivacy || tokendanceOAuthLoading}
-          className="btn-primary w-full py-3 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
+          className="btn-primary flex min-h-11 w-full items-center justify-center gap-2 justify-self-end px-5 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
         >
           {saved && <Check size={18} aria-hidden="true" />}
           {saving ? (lang === 'zh' ? '保存中...' : 'Saving...') : saved ? t(lang, 'settings.saved') : (aiConfigurationComplete ? (lang === 'zh' ? '保存其他设置' : 'Save other settings') : t(lang, 'settings.save'))}
         </button>
 
-        {/* P0 新增：隐私政策链接 */}
-        <div className="text-center text-sm text-[var(--text-secondary)]">
-          <a
-            href="/privacy"
-            className="inline-flex items-center gap-1.5 text-[var(--accent)] hover:underline"
-          >
-            <FileText size={16} aria-hidden="true" />
-            {lang === 'zh' ? '隐私政策' : 'Privacy Policy'}
-          </a>
-        </div>
       </div>
 
       {showQuoteManager && (
-        <div className="modal-overlay" onClick={() => setShowQuoteManager(false)}>
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={lang === 'zh' ? '金句管理' : 'Quote Manager'}
-            className="modal-content max-w-2xl max-h-[85vh] flex flex-col overflow-hidden p-5"
-            onClick={event => event.stopPropagation()}
-          >
+        <PreferenceDialog label={lang === 'zh' ? '金句管理' : 'Quote Manager'} className="max-w-2xl max-h-[85vh] flex flex-col overflow-hidden p-5" onClose={() => setShowQuoteManager(false)}>
             <div className="flex items-center justify-between gap-4 mb-3 shrink-0">
               <div>
                 <h2 className="text-xl font-bold">{lang === 'zh' ? '金句管理' : 'Quote Manager'}</h2>
@@ -1809,19 +1901,11 @@ export default function Settings({
                 </div>
               )}
             </div>
-          </div>
-        </div>
+        </PreferenceDialog>
       )}
 
       {showDataManagement && (
-        <div className="modal-overlay" onClick={closeDataManagement}>
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={lang === 'zh' ? '数据管理' : 'Data Management'}
-            className="modal-content product-dialog max-w-md max-h-[calc(100dvh-32px)]"
-            onClick={event => event.stopPropagation()}
-          >
+        <PreferenceDialog label={lang === 'zh' ? '数据管理' : 'Data Management'} className="product-dialog max-w-md max-h-[calc(100dvh-32px)]" onClose={closeDataManagement}>
             <div className="product-dialog-header">
               <div>
                 <h2 className="text-xl font-bold">{lang === 'zh' ? '数据管理' : 'Data Management'}</h2>
@@ -1945,8 +2029,8 @@ export default function Settings({
               </div>
               <p className="mt-2 text-xs text-[var(--text-secondary)]">
                 {lang === 'zh'
-                  ? '这里记录接口实际返回的 Token 数；API 不返回扣费金额，实际费用请以 DeepSeek 官方价格和控制台账单为准。'
-                  : 'These are token counts returned by the API. The API does not return the billed amount; use official DeepSeek pricing and your console bill as the source of truth.'}
+                  ? '这里汇总接口返回的实际 Token 用量。TokenDance 调用的实际扣费以 TokenDance 账户账单为准，其他渠道请查看对应账户账单。请求频率、并发和每日 Token 用量受服务上限约束。'
+                  : 'These are actual token counts returned by the API. Charges for TokenDance calls follow your TokenDance account bill. For other providers, check the corresponding account bill. Service limits apply to request frequency, concurrency, and daily token usage.'}
               </p>
             </div>
 
@@ -2023,20 +2107,12 @@ export default function Settings({
                 {lang === 'zh' ? '完成' : 'Done'}
               </button>
             </div>
-          </div>
-        </div>
+        </PreferenceDialog>
       )}
 
       {/* 数据导入模态框 */}
       {showImportModal && (
-        <div className="modal-overlay" onClick={closeImportModal}>
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={lang === 'zh' ? '导入数据' : 'Import Data'}
-            className="modal-content product-dialog max-w-md max-h-[calc(100dvh-32px)]"
-            onClick={e => e.stopPropagation()}
-          >
+        <PreferenceDialog label={lang === 'zh' ? '导入数据' : 'Import Data'} className="product-dialog max-w-md max-h-[calc(100dvh-32px)]" onClose={closeImportModal}>
             <div className="product-dialog-header product-dialog-header-compact">
             <h2 className="text-xl font-bold">
               <span className="flex items-center gap-2">
@@ -2150,28 +2226,27 @@ export default function Settings({
               </button>
             </div>
             </div>
-          </div>
-        </div>
+        </PreferenceDialog>
       )}
 
       {showConsentPolicy && (
-        <div className="modal-overlay z-[60]">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="consent-policy-title"
-            className="modal-content !max-w-3xl h-[85vh] flex flex-col overflow-hidden !p-0"
-          >
-            <div className="shrink-0 px-6 py-5 border-b border-[var(--border)]">
-              <h2 id="consent-policy-title" className="flex items-center gap-2 text-xl font-bold">
-                <FileText size={20} className="text-[var(--accent)]" aria-hidden="true" />
-                {consentPolicy.title}
-              </h2>
-              <p className="mt-1 text-sm text-[var(--text-secondary)]">{consentPolicy.lastUpdated}</p>
+        <PreferenceDialog labelledBy="consent-policy-title" initialFocus={consentPolicyScrollRef} priority className="!max-w-3xl h-[85vh] flex flex-col overflow-hidden !p-0" onClose={closeConsentPolicy}>
+            <div className="mac-glass flex shrink-0 items-center justify-between gap-2 px-4 py-4 sm:px-6">
+              <div>
+                <h2 id="consent-policy-title" className="flex items-center gap-2 text-xl font-bold">
+                  <FileText size={20} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                  {consentPolicy.title}
+                </h2>
+                <p className="mt-1 text-sm text-[var(--text-secondary)]">{consentPolicy.lastUpdated}</p>
+              </div>
+              <button type="button" onClick={closeConsentPolicy} disabled={updatingAiPrivacy} className="icon-button h-11 w-11 shrink-0" aria-label={lang === 'zh' ? '关闭隐私政策' : 'Close privacy policy'}>
+                <X size={18} aria-hidden="true" />
+              </button>
             </div>
 
             <div
               ref={consentPolicyScrollRef}
+              tabIndex={0}
               onScroll={handleConsentPolicyScroll}
               className="min-h-0 flex-1 overflow-y-auto px-6 py-5"
             >
@@ -2205,8 +2280,7 @@ export default function Settings({
                   : (lang === 'zh' ? '请阅读至政策末尾' : 'Read to the end to continue')}
               </button>
             </div>
-          </div>
-        </div>
+        </PreferenceDialog>
       )}
     </div>
   )

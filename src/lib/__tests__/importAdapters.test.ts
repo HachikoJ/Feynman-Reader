@@ -433,7 +433,7 @@ describe('platform capability registry', () => {
     const byId = new Map(PLATFORM_CAPABILITIES.map(platform => [platform.id, platform]))
     expect(byId.get('readwise')?.kind).toBe('api')
     expect(byId.get('zotero')?.kind).toBe('api')
-    expect(byId.get('wechat-reading')?.kind).toBe('export')
+    expect(byId.get('wechat-reading')?.kind).toBe('api')
     expect(byId.get('kindle')?.kind).toBe('export')
     expect(byId.get('wechat-reading')?.detailZh)
       .toContain('导出')

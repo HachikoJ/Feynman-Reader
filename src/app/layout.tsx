@@ -1,8 +1,10 @@
 import type { Metadata, Viewport } from 'next'
 import { headers } from 'next/headers'
 import './globals.css'
+import './reader-design.css'
 import 'katex/dist/katex.min.css'
 import InstantTooltip from '@/components/InstantTooltip'
+import { workspaceAppearanceScript } from '@/lib/workspaceAppearance'
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://reader.deline.top'),
@@ -42,8 +44,6 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: '#f9fbff' },
     { media: '(prefers-color-scheme: dark)', color: '#0f172a' },
@@ -82,6 +82,7 @@ export default async function RootLayout({
   return (
     <html lang="zh" suppressHydrationWarning>
       <head>
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: workspaceAppearanceScript }} />
         {process.env.NODE_ENV === 'development' && (
           <script nonce={nonce} dangerouslySetInnerHTML={{ __html: localCacheRecoveryScript }} />
         )}

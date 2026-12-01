@@ -14,7 +14,7 @@ export interface PrivacyPolicyContent {
 export const privacyPolicyContent: Record<Language, PrivacyPolicyContent> = {
   zh: {
     title: '隐私政策',
-    lastUpdated: '最后更新：2026年9月16日',
+    lastUpdated: '最后更新于2026年11月11日',
     sections: [
       {
         title: '1. 信息处理范围',
@@ -24,7 +24,7 @@ export const privacyPolicyContent: Record<Language, PrivacyPolicyContent> = {
 • **书籍数据**：您添加的书籍、笔记、实践记录等学习数据
 • **应用设置**：语言偏好、主题选择等个性化设置
 • **费曼小助手数据**：用户主动发起的会话、消息、附件和明确要求保存的长期记忆
-• **API Key**：与学习记录分开，由服务端加密保存，不进入学习数据导出
+• **AI API Key** 与学习记录分开，由服务端加密保存，不进入学习数据导出
 
 当前观猹登录流程不要求提供手机号或邮箱；旧账号中已有的联系方式可能继续保留在账号资料中。本应用不主动采集精确位置。使用 AI 功能时，与当前任务相关的输入和参考资料会发送给所选的大模型服务。`
       },
@@ -103,6 +103,8 @@ export const privacyPolicyContent: Record<Language, PrivacyPolicyContent> = {
 
 • **观猹登录**：用于验证账号身份，并向应用提供稳定账号标识、昵称和头像；其处理方式受该服务的条款和隐私政策约束
 
+• **微信读书笔记导入** 使用您在导入窗口填写的官方 API Key，经本站服务器转发到微信读书官方接口，读取个人笔记本、划线和想法。该密钥仅用于当次请求，窗口关闭后清除输入状态。您确认导入的笔记按账号保存，后续 AI 练习沿用您配置的 TokenDance 及数据传输同意。
+
 应用根据当前任务组织相关输入和参考资料，具体范围见“API Key 使用”。`
       },
       {
@@ -131,7 +133,7 @@ export const privacyPolicyContent: Record<Language, PrivacyPolicyContent> = {
   },
   en: {
     title: 'Privacy Policy',
-    lastUpdated: 'Last Updated: September 16, 2026',
+    lastUpdated: 'Updated November 11, 2026',
     sections: [
       {
         title: '1. Information Processing',
@@ -141,7 +143,7 @@ export const privacyPolicyContent: Record<Language, PrivacyPolicyContent> = {
 • **Book Data**: Books, notes, practice records, and other learning data
 • **App Settings**: Language preference, theme selection, and other personalized settings
 • **Feynman Assistant Data**: User-initiated sessions, messages, attachments, and explicitly saved long-term memories
-• **API Key**: Stored separately from learning records, encrypted on the server, and excluded from learning data exports
+• **AI API Key** is stored separately from learning records, encrypted on the server, and excluded from learning data exports
 
 The current Watcha sign-in flow does not require a phone number or email address; contact details already held in legacy accounts may remain in account profiles. This app does not actively collect precise location. AI features send input and reference material related to the current task to the selected model service.`
       },
@@ -220,6 +222,8 @@ We recommend exporting a backup before deletion.`
   - Your use is subject to the selected model service terms and privacy policy
 
 • **Watcha Sign-In**: Verifies account identity and provides the app with a stable account identifier, nickname, and avatar, subject to that service's terms and privacy policy
+
+• **WeChat Reading note import** forwards the official API key entered in the import dialog through this server to the official WeChat Reading API to read your notebooks, highlights, and thoughts. The key is used only for the current request, and closing the dialog clears the input state. Notes you confirm for import are saved to your account. Subsequent AI practice uses your TokenDance configuration and AI data transfer consent.
 
 The app prepares related input and reference material for the current task, as described under API Key Usage.`
       },

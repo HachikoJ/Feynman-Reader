@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react'
 import Image from 'next/image'
 import dynamic from 'next/dynamic'
-import { AlertTriangle, CircleHelp, ExternalLink, Menu, RefreshCw, UserRound, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, CircleHelp, ExternalLink, PanelLeft, RefreshCw, Sun, UserRound, X } from 'lucide-react'
 import { logger } from '@/lib/logger'
 import {
   AppSettings,
@@ -52,6 +52,8 @@ import { APP_ROUTES, READING_STEP_HISTORY_KEY } from '@/lib/appRoutes'
 import { accountLoginHref, isLocalAuthBypassEnabled, isWatchaOAuthEnabled } from '@/lib/accountClient'
 import { isTokenDanceEnabled } from '@/lib/aiProviderPolicy'
 import { SAMPLE_BOOK_ID } from '@/lib/sampleBook'
+import { trapFocus } from '@/lib/accessibility'
+import { MacAppearanceControls, useMacAppearance } from './MacAppearance'
 import {
   assistantSourceHref,
   assistantSourceTargetFromSearchParams,
@@ -60,6 +62,7 @@ import {
 } from '@/lib/assistantSources'
 
 type View = 'bookshelf' | 'reading' | 'settings'
+type InitialReadingTab = 'reader' | 'notes' | 'practice'
 type WorkspaceRoute = {
   view: View
   bookId?: string
@@ -130,7 +133,7 @@ function AccountEntry({ lang, returnTo }: { lang: AppSettings['language']; retur
   if (localOnlyMode && !user) {
     return (
       <span
-        className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[10px] border border-[var(--border)] bg-[var(--bg-secondary)]/55 px-2.5 text-sm font-medium text-[var(--text-secondary)] sm:px-3"
+        className="mac-account-entry text-[var(--text-secondary)]"
         aria-label={lang === 'zh' ? '备案期间本地模式' : 'Local-only mode during domain filing'}
         data-tip={lang === 'zh' ? '备案期间本地模式' : 'Local-only mode'}
       >
@@ -143,7 +146,7 @@ function AccountEntry({ lang, returnTo }: { lang: AppSettings['language']; retur
   return (
     <a
       href={signedIn ? '/account' : accountLoginHref(returnTo)}
-      className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[10px] border border-[var(--accent)]/35 bg-[var(--accent)]/10 px-2.5 text-sm font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/15 sm:px-3"
+      className="mac-account-entry text-[var(--accent)]"
       aria-label={signedIn ? (lang === 'zh' ? '打开账号中心' : 'Open Account Center') : (lang === 'zh' ? (watchaEnabled ? '使用【观猹】登录' : '登录账号') : (watchaEnabled ? 'Sign in with Watcha' : 'Sign in'))}
       data-tip={signedIn ? (lang === 'zh' ? '账号中心' : 'Account Center') : (lang === 'zh' ? (watchaEnabled ? '使用【观猹】登录' : '登录账号') : (watchaEnabled ? 'Sign in with Watcha' : 'Sign in'))}
       aria-disabled={checking}
@@ -213,7 +216,7 @@ function ReaderWorkspaceContent() {
     quotesInitialized: false
   })
   const [selectedBook, setSelectedBook] = useState<Book | null>(null)
-  const [bookLoadError, setBookLoadError] = useState<{ id: string; message: string } | null>(null)
+  const [bookLoadError, setBookLoadError] = useState<{ id: string; message: string; initialTab?: InitialReadingTab } | null>(null)
   const [loadingBookId, setLoadingBookId] = useState<string | null>(null)
   const bookLoadAttempt = useRef(0)
   const [showApiKeyAlert, setShowApiKeyAlert] = useState(false)
@@ -227,12 +230,76 @@ function ReaderWorkspaceContent() {
   const [showTokenDanceMigration, setShowTokenDanceMigration] = useState(false)
   const [openDataManagement, setOpenDataManagement] = useState(false)
   const [focusApiConfigurationRequest, setFocusApiConfigurationRequest] = useState(0)
-  const [showHeaderMenu, setShowHeaderMenu] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+  const [compact, setCompact] = useState(false)
+  const [phone, setPhone] = useState(false)
+  const [toolbarScrolled, setToolbarScrolled] = useState(false)
+  const [shelfSidebar, setShelfSidebar] = useState<HTMLDivElement | null>(null)
+  const [shelfToolbar, setShelfToolbar] = useState<HTMLDivElement | null>(null)
+  const [shelfDock, setShelfDock] = useState<HTMLDivElement | null>(null)
+  const sidebarRef = useRef<HTMLElement>(null)
+  const sidebarToggleRef = useRef<HTMLButtonElement>(null)
+  const sidebarCloseRef = useRef<HTMLButtonElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const dockRef = useRef<HTMLDivElement>(null)
+  const { appearance, update: updateAppearance } = useMacAppearance(settings.theme, mounted)
   const [assistantReady, setAssistantReady] = useState(false)
   const [assistantBooks, setAssistantBooks] = useState<Book[]>(() => getBooks())
   const [sourceTarget, setSourceTarget] = useState<AssistantSourceTarget | null>(null)
   const currentViewRef = useRef<View>('bookshelf')
   const currentBookIdRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!mounted) return
+    const viewport = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 860px)') : null
+    const phoneViewport = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 639px)') : null
+    const syncViewport = () => {
+      setCompact(Boolean(viewport?.matches))
+      setPhone(Boolean(phoneViewport?.matches))
+      if (!viewport?.matches) setMobileSidebarOpen(false)
+    }
+    const syncScroll = () => setToolbarScrolled(window.scrollY > 8)
+    syncViewport()
+    syncScroll()
+    viewport?.addEventListener?.('change', syncViewport)
+    phoneViewport?.addEventListener?.('change', syncViewport)
+    window.addEventListener('scroll', syncScroll, { passive: true })
+    return () => {
+      viewport?.removeEventListener?.('change', syncViewport)
+      phoneViewport?.removeEventListener?.('change', syncViewport)
+      window.removeEventListener('scroll', syncScroll)
+    }
+  }, [mounted])
+
+  useEffect(() => {
+    const sidebar = sidebarRef.current
+    const content = contentRef.current
+    const dock = dockRef.current
+    const sidebarToggle = sidebarToggleRef.current
+    if (!sidebar || !content || !dock) return
+    const drawerOpen = compact && mobileSidebarOpen
+    sidebar.inert = compact ? !drawerOpen : sidebarCollapsed
+    content.inert = drawerOpen
+    dock.inert = drawerOpen
+    if (!drawerOpen) return
+
+    const restoreFocus = trapFocus(sidebar)
+    sidebarCloseRef.current?.focus()
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      setMobileSidebarOpen(false)
+    }
+    sidebar.addEventListener('keydown', onEscape)
+    return () => {
+      restoreFocus()
+      sidebar.removeEventListener('keydown', onEscape)
+      content.inert = false
+      dock.inert = false
+      if (sidebarToggle?.isConnected) sidebarToggle.focus({ preventScroll: true })
+    }
+  }, [compact, mobileSidebarOpen, mounted, sidebarCollapsed])
 
   // P1 新增：启用撤销/重做快捷键
   useUndoRedoShortcuts(settings.language)
@@ -315,7 +382,6 @@ function ReaderWorkspaceContent() {
 
       const saved = getSettings()
       setSettings(saved)
-      document.documentElement.setAttribute('data-theme', saved.theme)
       const books = getBooks()
       const currentRoute = typeof window !== 'undefined' ? workspaceRouteFromLocation(window.location) : null
       if (
@@ -379,7 +445,7 @@ function ReaderWorkspaceContent() {
 
   const handleSettingsChange = (newSettings: AppSettings) => {
     setSettings(newSettings)
-    document.documentElement.setAttribute('data-theme', newSettings.theme)
+    if (appearance.followSystem && newSettings.theme !== settings.theme) updateAppearance({ followSystem: false })
     if (isAIConfigurationComplete(newSettings)) {
       setShowApiKeyAlert(false)
     }
@@ -429,6 +495,7 @@ function ReaderWorkspaceContent() {
   }
 
   const pushWorkspaceRoute = (route: WorkspaceRoute) => {
+    setMobileSidebarOpen(false)
     const nextHref = workspaceHref(route.view, route.bookId, route.sourceTarget)
     const currentHref = `${window.location.pathname}${window.location.search}${window.location.hash}`
     if (currentHref !== nextHref) {
@@ -443,7 +510,7 @@ function ReaderWorkspaceContent() {
     applyWorkspaceRoute(route)
   }
 
-  const handleOpenBook = async (id: string) => {
+  const handleOpenBook = async (id: string, initialTab?: InitialReadingTab) => {
     const attempt = ++bookLoadAttempt.current
     setSourceTarget(null)
     setShowApiKeyAlert(false)
@@ -452,31 +519,38 @@ function ReaderWorkspaceContent() {
     try {
       const loadedBook = await loadBookForReading(id)
       if (attempt !== bookLoadAttempt.current) return
-      setSelectedBook(loadedBook)
-      setView('reading')
       const nextHref = workspaceHref('reading', id)
       const currentHref = `${window.location.pathname}${window.location.search}${window.location.hash}`
-      if (currentHref !== nextHref) {
+      if (currentHref !== nextHref || initialTab) {
         const nextState = { ...window.history.state }
         delete nextState[READING_STEP_HISTORY_KEY]
+        delete nextState.readingBookId
         delete nextState.readingTab
         delete nextState.readingPhase
         delete nextState.sourceTarget
-        window.history.pushState({ ...nextState, [WORKSPACE_HISTORY_KEY]: true, view: 'reading', bookId: id }, '', nextHref)
+        if (initialTab) {
+          nextState[READING_STEP_HISTORY_KEY] = true
+          nextState.readingBookId = id
+          nextState.readingTab = initialTab
+        }
+        const readingState = { ...nextState, [WORKSPACE_HISTORY_KEY]: true, view: 'reading', bookId: id }
+        if (currentHref !== nextHref) window.history.pushState(readingState, '', nextHref)
+        else window.history.replaceState(readingState, '', nextHref)
       }
+      setSelectedBook(loadedBook)
+      setView('reading')
     } catch (error) {
       if (attempt !== bookLoadAttempt.current) return
-      setBookLoadError({ id, message: error instanceof Error ? error.message : '读取书籍详情失败。' })
+      setBookLoadError({ id, initialTab, message: error instanceof Error ? error.message : '读取书籍详情失败。' })
     } finally {
       if (attempt === bookLoadAttempt.current) setLoadingBookId(null)
     }
   }
 
-  const handleSelectBook = (book: Book) => handleOpenBook(book.id)
+  const handleSelectBook = (book: Book, initialTab?: InitialReadingTab) => handleOpenBook(book.id, initialTab)
 
   const handleOpenAssistantSource = (source: AssistantSource) => {
     setShowApiKeyAlert(false)
-    setShowHeaderMenu(false)
     pushWorkspaceRoute({
       view: 'reading',
       bookId: source.bookId,
@@ -627,7 +701,7 @@ function ReaderWorkspaceContent() {
 
   return (
     <ErrorBoundary lang={lang}>
-        <div className="min-h-screen">
+        <div className="mac-app min-h-screen">
           <AppDialogHost lang={lang} />
           <AITaskStatus lang={lang} />
           {assistantReady && <AssistantWorkspace lang={lang} settings={settings} books={assistantBooks} onOpenSettings={handleOpenApiSettings} onQuoteAdded={handleSettingsChange} onOpenSource={handleOpenAssistantSource} />}
@@ -664,96 +738,86 @@ function ReaderWorkspaceContent() {
               </div>
             </div>
           )}
-          {/* Navigation */}
-        <nav className="sticky top-0 z-40 backdrop-blur-lg bg-[var(--bg-primary)]/80 border-b border-[var(--border)]">
-          <div className="max-w-6xl mx-auto px-3 py-2.5 sm:px-4 sm:py-3">
-            <div className="flex min-w-0 items-center justify-between gap-2">
-              <button
-                type="button"
-                  onClick={() => {
-                    pushWorkspaceRoute({ view: 'bookshelf' })
-                }}
-                className="flex min-h-11 min-w-0 shrink items-center gap-2 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-primary)] sm:gap-3"
-                aria-label={lang === 'zh' ? '返回书架首页' : 'Return to bookshelf home'}
-                data-tip={lang === 'zh' ? '返回书架首页' : 'Bookshelf home'}
-              >
-                <div className="relative h-11 w-11 shrink-0 overflow-hidden sm:h-12 sm:w-12">
-                  <Image
-                    src="/icon-192.png"
-                    alt=""
-                    fill
-                    sizes="48px"
-                    className="scale-150 object-contain"
-                    priority
-                  />
-                </div>
-                <span className="hidden text-xl font-bold tracking-tight text-[var(--accent)] sm:inline">{t(lang, 'app.title')}</span>
-              </button>
-
-              <div className="relative flex shrink-0 items-center gap-1.5 sm:gap-2">
-                <div className="flex items-center gap-0.5 rounded-xl border border-[var(--border)] bg-[var(--bg-secondary)]/45 p-0.5" aria-label={lang === 'zh' ? '主要导航' : 'Primary navigation'}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    pushWorkspaceRoute({ view: 'bookshelf' }) // 强制刷新书架
-                  }}
-                  className={`nav-item min-h-10 px-2 sm:px-3 ${view === 'bookshelf' ? 'active' : ''}`}
-                  aria-label={lang === 'zh' ? '打开书架' : 'Open bookshelf'}
-                >
-                  <AppIcon name="library" tone={view === 'bookshelf' ? 'inherit' : 'blue'} size={18} />
-                  <span className="hidden sm:inline">{t(lang, 'nav.bookshelf')}</span>
+          <div className="mac-workspace" data-sidebar-collapsed={sidebarCollapsed} data-drawer-open={mobileSidebarOpen}>
+            <aside
+              id="workspace-sidebar"
+              ref={sidebarRef}
+              className="mac-sidebar"
+              role={compact && mobileSidebarOpen ? 'dialog' : undefined}
+              aria-modal={compact && mobileSidebarOpen ? true : undefined}
+              aria-label={lang === 'zh' ? '工作区侧栏' : 'Workspace sidebar'}
+            >
+              <div className="mac-sidebar-brand">
+                <button type="button" onClick={() => pushWorkspaceRoute({ view: 'bookshelf' })} className="mac-brand-link" aria-label={lang === 'zh' ? '返回书架首页' : 'Return to bookshelf home'}>
+                  <Image src="/icon-192.png" alt="" width={36} height={36} priority />
+                  <span><strong>{t(lang, 'app.title')}</strong>{lang === 'zh' && <small>Feynman Reader</small>}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    pushWorkspaceRoute({ view: 'settings' })
-                  }}
-                  className={`nav-item min-h-10 px-2 sm:px-3 ${view === 'settings' ? 'active' : ''}`}
-                  aria-label={lang === 'zh' ? '打开设置' : 'Open settings'}
-                >
-                  <AppIcon name="settings" tone={view === 'settings' ? 'inherit' : 'amber'} size={18} />
-                  <span className="hidden sm:inline">{t(lang, 'nav.settings')}</span>
+                <button type="button" ref={sidebarCloseRef} className="icon-button mac-sidebar-close" onClick={() => setMobileSidebarOpen(false)} aria-label={lang === 'zh' ? '关闭侧栏' : 'Close sidebar'}><X size={17} aria-hidden="true" /></button>
+              </div>
+              <div role="navigation" aria-label={lang === 'zh' ? '书库' : 'Library'}>
+                {view !== 'bookshelf' && (
+                  <button type="button" className="mac-side-item" onClick={() => pushWorkspaceRoute({ view: 'bookshelf' })}>
+                    <AppIcon name="library" size={18} /><span>{t(lang, 'nav.bookshelf')}</span>
+                  </button>
+                )}
+                <div ref={setShelfSidebar} />
+              </div>
+              <div className="mac-sidebar-footer">
+                <button type="button" className="mac-side-item" aria-current={view === 'settings' ? 'page' : undefined} onClick={() => pushWorkspaceRoute({ view: 'settings' })}>
+                  <AppIcon name="settings" size={18} /><span>{t(lang, 'nav.settings')}</span>
                 </button>
-                </div>
-                <AccountEntry lang={lang} returnTo={currentWorkspaceHref} />
-                <div className="hidden items-center gap-0.5 border-l border-[var(--border)] pl-1 sm:flex">
-                  <a href={APP_ROUTES.website} className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]" aria-label={lang === 'zh' ? '访问官网' : 'Open the website'} data-tip={lang === 'zh' ? '访问官网' : 'Website'}><ExternalLink size={17} aria-hidden="true" /></a>
-                  <button type="button" onClick={handleOpenOnboarding} className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]" aria-label={lang === 'zh' ? '打开使用引导' : 'Open user guide'} data-tip={lang === 'zh' ? '使用引导' : 'User guide'}><CircleHelp size={18} aria-hidden="true" /></button>
-                <a
-                  href="https://github.com/HachikoJ/Feynman-Reader"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"
-                  aria-label={lang === 'zh' ? '访问 GitHub 开源项目' : 'Open the GitHub repository'}
-                  data-tip={lang === 'zh' ? 'GitHub 开源项目' : 'GitHub repository'}
-                >
-                  <GitHubMark />
-                </a>
-                </div>
-                <div className="sm:hidden">
-                  <button type="button" onClick={() => setShowHeaderMenu(open => !open)} className="inline-flex h-11 w-11 items-center justify-center rounded-[10px] border border-[var(--border)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]" aria-label={lang === 'zh' ? '打开更多入口' : 'Open more options'} aria-expanded={showHeaderMenu} data-tip={lang === 'zh' ? '更多' : 'More'}><Menu size={18} aria-hidden="true" /></button>
-                  {showHeaderMenu && <div className="absolute right-0 top-full z-50 mt-2 w-44 rounded-lg border border-[var(--border)] bg-[var(--surface-glass-strong)] p-1.5 shadow-[var(--brand-shadow)]">
-                    <a href={APP_ROUTES.website} onClick={() => setShowHeaderMenu(false)} className="flex min-h-10 items-center gap-2 rounded-md px-3 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"><ExternalLink size={16} aria-hidden="true" />{lang === 'zh' ? '访问官网' : 'Website'}</a>
-                    <button type="button" onClick={() => { setShowHeaderMenu(false); handleOpenOnboarding() }} className="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"><CircleHelp size={16} aria-hidden="true" />{lang === 'zh' ? '使用引导' : 'Guide'}</button>
-                    <a href="https://github.com/HachikoJ/Feynman-Reader" target="_blank" rel="noopener noreferrer" onClick={() => setShowHeaderMenu(false)} className="flex min-h-10 items-center gap-2 rounded-md px-3 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"><GitHubMark />GitHub</a>
-                  </div>}
+                <button type="button" className="mac-side-item" onClick={() => { setMobileSidebarOpen(false); handleOpenOnboarding() }}>
+                  <CircleHelp size={18} aria-hidden="true" /><span>{lang === 'zh' ? '使用引导' : 'Guide'}</span>
+                </button>
+                <div className="mac-sidebar-links">
+                  <a href={APP_ROUTES.website} className="icon-button" aria-label={lang === 'zh' ? '访问官网' : 'Open the website'} data-tip={lang === 'zh' ? '访问官网' : 'Website'}><ExternalLink size={16} aria-hidden="true" /></a>
+                  <a href="https://github.com/HachikoJ/Feynman-Reader" target="_blank" rel="noopener noreferrer" className="icon-button" aria-label={lang === 'zh' ? '访问 GitHub 开源项目' : 'Open the GitHub repository'} data-tip="GitHub"><GitHubMark /></a>
                 </div>
               </div>
-            </div>
-          </div>
-        </nav>
+            </aside>
+            {mobileSidebarOpen && <button type="button" tabIndex={-1} className="mac-sidebar-scrim" aria-label={lang === 'zh' ? '关闭工作区侧栏' : 'Close workspace sidebar'} onClick={() => setMobileSidebarOpen(false)} />}
+            <div className="mac-workspace-content" ref={contentRef}>
+              <nav className="mac-app-toolbar" data-scrolled={toolbarScrolled} aria-label={lang === 'zh' ? '工作区工具栏' : 'Workspace toolbar'}>
+                <div className="mac-app-toolbar-inner">
+                  <div className="mac-app-toolbar-start">
+                    <button type="button" ref={sidebarToggleRef} onClick={() => compact ? setMobileSidebarOpen(open => !open) : setSidebarCollapsed(closed => !closed)} className="icon-button mac-glass" aria-label={lang === 'zh' ? '切换侧栏' : 'Toggle sidebar'} aria-controls="workspace-sidebar" aria-expanded={compact ? mobileSidebarOpen : !sidebarCollapsed} data-tip={lang === 'zh' ? '切换侧栏' : 'Toggle sidebar'}>
+                      <PanelLeft size={17} aria-hidden="true" />
+                    </button>
+                    {view === 'reading' && <button type="button" className="icon-button mac-glass" aria-label={lang === 'zh' ? '返回书架首页' : 'Return to bookshelf home'} onClick={() => pushWorkspaceRoute({ view: 'bookshelf' })}><ArrowLeft size={17} aria-hidden="true" /></button>}
+                    {view === 'bookshelf'
+                      ? <><button type="button" onClick={() => window.scrollTo({ top: 0, behavior: 'auto' })} className="mac-app-location mac-desktop-location" aria-current="page">{t(lang, 'nav.bookshelf')}</button><span className="mac-app-location mac-mobile-location">{t(lang, 'nav.bookshelf')}</span></>
+                      : <span className="mac-app-location">{view === 'settings' ? t(lang, 'nav.settings') : selectedBook?.name}</span>}
+                  </div>
+                  <div className="mac-app-toolbar-end">
+                    <div className="mac-shelf-toolbar-slot" ref={setShelfToolbar} />
+                    <details className="mac-appearance-popover" onBlur={event => {
+                      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+                    }} onKeyDown={event => {
+                      if (event.key !== 'Escape' || !event.currentTarget.open) return
+                      event.stopPropagation()
+                      event.currentTarget.open = false
+                      event.currentTarget.querySelector('summary')?.focus()
+                    }}>
+                      <summary className="icon-button mac-glass" aria-label={lang === 'zh' ? '外观选项' : 'Appearance options'} data-tip={lang === 'zh' ? '外观选项' : 'Appearance options'}><Sun size={17} aria-hidden="true" /></summary>
+                      <div className="mac-appearance-sheet mac-glass"><MacAppearanceControls appearance={appearance} onChange={updateAppearance} lang={lang} /></div>
+                    </details>
+                    {view !== 'settings' && <button type="button" className="icon-button mac-glass mac-collapsed-settings" aria-label={t(lang, 'nav.settings')} onClick={() => pushWorkspaceRoute({ view: 'settings' })}><AppIcon name="settings" size={17} /></button>}
+                    <AccountEntry lang={lang} returnTo={currentWorkspaceHref} />
+                  </div>
+                </div>
+              </nav>
 
         <AccountCloudNotice lang={lang} hidden={activeStartupPrompt !== null} returnTo={currentWorkspaceHref} />
 
         {/* Main Content */}
-        <main className="max-w-6xl mx-auto min-w-0 px-4 py-6 sm:py-8">
+        <main id="workspace-main" className="mac-workspace-main" data-view={view}>
           {bookLoadError && (
             <div role="alert" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-700 dark:text-red-300">
               <div className="min-w-0 flex-1 break-words">
                 <p className="font-medium">{lang === 'zh' ? '书籍详情暂时无法读取' : 'Book details could not be loaded'}</p>
                 <p className="mt-1">{bookLoadError.message}</p>
               </div>
-              <button type="button" className="btn-secondary inline-flex shrink-0 items-center gap-2 text-sm" onClick={() => void handleOpenBook(bookLoadError.id)}>
+              <button type="button" className="btn-secondary inline-flex shrink-0 items-center gap-2 text-sm" onClick={() => void handleOpenBook(bookLoadError.id, bookLoadError.initialTab)}>
                 <RefreshCw size={16} aria-hidden="true" />
                 {lang === 'zh' ? '重新读取' : 'Retry'}
               </button>
@@ -761,7 +825,8 @@ function ReaderWorkspaceContent() {
           )}
           {loadingBookId && <p role="status" className="mb-4 text-sm text-[var(--text-secondary)]">{lang === 'zh' ? '正在读取书籍详情...' : 'Loading book details...'}</p>}
           {view === 'bookshelf' && !selectedBook && (
-            <Bookshelf key={bookshelfKey} lang={lang} onSelectBook={handleSelectBook} onOpenSettings={handleOpenApiSettings} />
+            <Bookshelf key={bookshelfKey} lang={lang} onSelectBook={handleSelectBook} onOpenSettings={handleOpenApiSettings}
+              sidebarSlot={shelfSidebar} toolbarSlot={shelfToolbar} dockSlot={phone ? shelfDock : null} onSidebarSelection={() => setMobileSidebarOpen(false)} />
           )}
 
           {view === 'reading' && selectedBook && (
@@ -782,6 +847,7 @@ function ReaderWorkspaceContent() {
           {view === 'settings' && (
             <Settings
               onSettingsChange={handleSettingsChange}
+              appearanceControls={<MacAppearanceControls appearance={appearance} onChange={updateAppearance} lang={lang} />}
               openDataManagement={openDataManagement}
               focusApiConfigurationRequest={focusApiConfigurationRequest}
               onOpenMigrationNotice={handleOpenTokenDanceMigration}
@@ -793,7 +859,7 @@ function ReaderWorkspaceContent() {
         </main>
 
         {/* Footer */}
-        <footer className="mt-12 border-t border-[var(--border)]">
+        <footer className="mac-workspace-footer mt-12 border-t border-[var(--border)]">
           <div className="max-w-6xl mx-auto px-4 pt-6 pb-24 sm:pb-6">
             {/* TokenDance 是本产品的特别支持方，独立成带以建立明确的品牌层级。 */}
             <section aria-labelledby="tokendance-support-title" className="brand-offer tokendance-surface px-4 py-5 sm:px-5">
@@ -815,8 +881,8 @@ function ReaderWorkspaceContent() {
                   </p>
                   <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">
                     {lang === 'zh'
-                      ? '适用线路、价格、时段与活动期限以 TokenDance 官方实时计费标准及通知为准。'
-                      : 'Eligible routes, pricing, periods, and offer dates follow TokenDance official live pricing and notices.'}
+                      ? 'AI 需自行配置 TokenDance API Key，调用费用由你的 TokenDance 账户承担。价格、适用线路及活动期限以 TokenDance 实时价目、通知和账户账单为准。'
+                      : 'AI requires your own TokenDance API key, and usage is charged to your TokenDance account. Prices, eligible routes, and offer dates follow TokenDance live pricing, notices, and your account bill.'}
                   </p>
                 </div>
                 <a
@@ -857,6 +923,18 @@ function ReaderWorkspaceContent() {
             </div>
           </div>
         </footer>
+
+            </div>
+          </div>
+          <div ref={dockRef} className="mac-mobile-dock mac-glass" role="navigation" aria-label={lang === 'zh' ? '快捷导航' : 'Quick navigation'}>
+            <button type="button" aria-current={view === 'bookshelf' ? 'page' : undefined} onClick={() => view === 'bookshelf' ? window.scrollTo({ top: 0, behavior: 'auto' }) : pushWorkspaceRoute({ view: 'bookshelf' })}>
+              <AppIcon name="library" size={17} /><span>{t(lang, 'nav.bookshelf')}</span>
+            </button>
+            <div ref={setShelfDock} className="contents" />
+            <button type="button" aria-current={view === 'settings' ? 'page' : undefined} onClick={() => pushWorkspaceRoute({ view: 'settings' })}>
+              <AppIcon name="settings" size={17} /><span>{t(lang, 'nav.settings')}</span>
+            </button>
+          </div>
 
         {/* P0 新增：新手引导 */}
         {activeStartupPrompt === 'tokendance-welcome' && (

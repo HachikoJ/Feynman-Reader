@@ -405,6 +405,7 @@ describe('Settings AI privacy controls', () => {
 
     expect(screen.queryByText('TokenDance 账户')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '创建充值会话' })).not.toBeInTheDocument()
+    expect(screen.getByText(/调用费用由你的 TokenDance 账户承担/)).toBeInTheDocument()
   })
 
   it('explains the limited-time TokenDance discount with live pricing details', async () => {

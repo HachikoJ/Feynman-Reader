@@ -10,6 +10,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 
 HEADERS="$WORK_DIR/headers"
 BODY="$WORK_DIR/body"
+SW_HEADERS="$WORK_DIR/sw-headers"
 
 curl_common=(
   --silent
@@ -53,19 +54,22 @@ for retired_path in "/reader" "/reader/?view=settings&tokendance_callback=1" "/f
   [[ "$RETIRED_STATUS" == "410" ]] || fail "停用入口 $retired_path 返回 HTTP $RETIRED_STATUS，而不是 410"
 done
 
-CSS_PATH="$(grep -m 1 -oE 'href="/_next/static/css/[^"]+\.css"' "$BODY" | cut -d'"' -f2)"
-JS_PATH="$(grep -m 1 -oE 'src="/_next/static/[^" ]+\.js"' "$BODY" | cut -d'"' -f2)"
+CSS_PATH="$(grep -oE 'href="/_next/static/css/[^"]+\.css"' "$BODY" | sed -n '1p' | cut -d'"' -f2)"
+JS_PATH="$(grep -oE 'src="/_next/static/[^" ]+\.js"' "$BODY" | sed -n '1p' | cut -d'"' -f2)"
 [[ -n "$CSS_PATH" ]] || fail "首页没有找到 CSS 静态资源"
 [[ -n "$JS_PATH" ]] || fail "首页没有找到 JavaScript 静态资源"
 
 [[ "$(status_code "$BASE_URL$CSS_PATH")" == "200" ]] || fail "CSS 静态资源无法访问"
 [[ "$(status_code "$BASE_URL$JS_PATH")" == "200" ]] || fail "JavaScript 静态资源无法访问"
-[[ "$(status_code "$BASE_URL/sw.js")" == "200" ]] || fail "Service Worker 无法访问"
+SW_STATUS="$(curl "${curl_common[@]}" -D "$SW_HEADERS" -o /dev/null -w '%{http_code}' "$BASE_URL/sw.js")"
+[[ "$SW_STATUS" == "200" ]] || fail "Service Worker 无法访问"
+grep -Eiq '^cache-control:.*no-store' "$SW_HEADERS" || fail "Service Worker 缺少 no-store 缓存策略"
+[[ "$(grep -Eic '^cache-control:' "$SW_HEADERS")" == "1" ]] || fail "Service Worker 返回了重复的 Cache-Control"
 
-POST_STATUS="$(curl "${curl_common[@]}" -X POST -o /dev/null -w '%{http_code}' "$BASE_URL/")"
-case "$POST_STATUS" in
-  2*|3*) fail "首页接受了不应开放的 POST 请求（HTTP $POST_STATUS）" ;;
-esac
+# Next.js pages may render an empty POST. Check the read-only health route's
+# explicit method contract instead of treating page rendering as a write.
+POST_STATUS="$(curl "${curl_common[@]}" -X POST -o /dev/null -w '%{http_code}' "$BASE_URL/api/health/")"
+[[ "$POST_STATUS" == "405" ]] || fail "只读健康接口没有拒绝 POST 请求（HTTP $POST_STATUS）"
 
 for blocked_path in "/.env" "/.git/config" "/next.config.js" "/_next/static/unknown.map"; do
   BLOCKED_STATUS="$(status_code "$BASE_URL$blocked_path")"

@@ -27,7 +27,8 @@ Product website: **[https://reader.deline.top/](https://reader.deline.top/)**. C
 | --- | --- |
 | Books and documents | Create books, edit covers, organize tags and lists, or import EPUB, MOBI / AZW3, FB2, PDF, DOCX / DOC, HTML, RTF, TXT, Markdown, and JSON. EPUB and MOBI also fill in the title, author, cover, and chapters. |
 | Source reading | Read the imported text chapter by chapter, adjust font size and theme, and highlight passages in four colours with notes and tags (up to 8 tags per highlight, 24 characters each, with suggestions from the tags already used in the book). Click an existing highlight to recolor it, edit its note, add or remove tags, or delete it. The toolbar also adds bookmarks per section, searches the whole book, and opens panels for contents, highlights, and bookmarks; the highlights panel filters by chapter and tag, and arrow keys move between sections. Highlights keep their chapter source and character offset so Feynman practice and AI review can check them against the original text; the Notes tab aggregates both highlights and bookmarks and filters notes by source (highlight, imported, manual) and tag. |
-| Highlight import | Use the official Readwise and Zotero APIs, or import official export text from WeChat Reading, Kindle, Apple Books, and similar apps. No cookie scraping or reverse-engineered integrations. |
+| Highlight import | Use official WeChat Reading, Readwise, and Zotero APIs, or paste and upload exported notes. The official WeChat Reading wrk- key reads personal highlights and thoughts for a selected book, with previews and existing duplicate detection. The key is used for this dialog only and forwarded through this server to the official API. |
+| Single-idea practice | Start “Explain one idea” after importing notes, from a note, or from a selected source passage. Explain it in a few sentences, then send it in the assistant for follow-up questions and corrections in a separate conversation. |
 | Six learning phases | Explore background, overview, deep analysis, critical thinking, reception, and synthesis. Confirm each phase as complete to unlock the next. |
 | Teaching practice | Write an explanation of 200–20,000 characters. Review accuracy, completeness, clarity, overall score, original text, and feedback. |
 | Three-role Q&A | After passing teaching, use the default roles, a preset, or choose three roles yourself. Answer, evaluate, and retry individual questions. |
@@ -35,7 +36,7 @@ Product website: **[https://reader.deline.top/](https://reader.deline.top/)**. C
 | Feynman Assistant | Multiple conversations, book references, attachments, edit and resend, conversation branches, copy, Word export, and selection-to-quote saving. |
 | Account Center | Manage your profile, library, quotes, and assistant sessions; review learning statistics and activity, manage preferences, and organize records with import/export and the recycle bin. |
 
-Explore the *Kite Runner* sample to try the complete learning flow, then sign in with **【观猹】 (Watcha)** to begin your own reading and practice. Before using AI, connect TokenDance in Settings and review and accept the relevant data-use notice.
+Explore the *Kite Runner* sample to try the complete learning flow, then sign in with **【观猹】 (Watcha)** to begin your own reading and practice. Before using AI, configure your own TokenDance API key in Settings and accept the relevant data-use notice. AI charges apply to your TokenDance account.
 
 ## Preview
 
