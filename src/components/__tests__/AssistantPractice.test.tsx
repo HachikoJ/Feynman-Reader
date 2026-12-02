@@ -44,7 +44,7 @@ jest.mock('../AssistantMarkdownEditor', () => {
 })
 
 import AssistantWorkspace from '../AssistantWorkspace'
-import { requestAssistantOpen } from '@/lib/assistantEvents'
+import { ASSISTANT_TOGGLE_EVENT, requestAssistantOpen } from '@/lib/assistantEvents'
 import * as sessionsApi from '@/lib/assistantSessions'
 import * as ai from '@/lib/deepseek'
 
@@ -104,6 +104,22 @@ beforeEach(() => {
   })
   jest.mocked(ai.requestDeepSeekCompletion).mockResolvedValue({ choices: [{ message: { content: '请举一个例子。[R1]' } }] } as Awaited<ReturnType<typeof ai.requestDeepSeekCompletion>>)
   global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ context: '整本书记录', sources: [{ ...source, id: 'book:book-1', kind: 'book' }] }) })) as jest.Mock
+})
+
+it('handles a queued toolbar click as soon as the assistant subscribes', async () => {
+  const onListening = jest.fn((listening: boolean) => {
+    if (listening) window.dispatchEvent(new Event(ASSISTANT_TOGGLE_EVENT))
+  })
+  const { unmount } = render(<AssistantWorkspace
+    lang="zh"
+    settings={settings}
+    books={[book]}
+    onListening={onListening}
+  />)
+
+  expect(await screen.findByRole('dialog', { name: '费曼小助手' })).toBeVisible()
+  unmount()
+  expect(onListening.mock.calls).toEqual([[true], [false]])
 })
 
 it('contains keyboard focus and restores the shortcut that opened the assistant', async () => {

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import Image from 'next/image'
 import dynamic from 'next/dynamic'
 import { AlertTriangle, ArrowLeft, CircleHelp, ExternalLink, PanelLeft, RefreshCw, Sparkles, Sun, UserRound, X } from 'lucide-react'
@@ -51,6 +51,7 @@ import { APP_ROUTES, READING_STEP_HISTORY_KEY } from '@/lib/appRoutes'
 import { accountLoginHref, isLocalAuthBypassEnabled, isWatchaOAuthEnabled } from '@/lib/accountClient'
 import { isTokenDanceEnabled } from '@/lib/aiProviderPolicy'
 import { SAMPLE_BOOK_ID } from '@/lib/sampleBook'
+import { ASSISTANT_TOGGLE_EVENT } from '@/lib/assistantEvents'
 import { trapFocus } from '@/lib/accessibility'
 import { MacAppearanceControls, useMacAppearance } from './MacAppearance'
 import {
@@ -244,6 +245,7 @@ function ReaderWorkspaceContent() {
   const dockRef = useRef<HTMLDivElement>(null)
   const appearancePopoverRef = useRef<HTMLDetailsElement>(null)
   const pendingAssistantToggleRef = useRef(false)
+  const assistantListeningRef = useRef(false)
   const { appearance, update: updateAppearance } = useMacAppearance(settings.theme, mounted)
   const [assistantReady, setAssistantReady] = useState(false)
   const [assistantBooks, setAssistantBooks] = useState<Book[]>(() => getBooks())
@@ -479,23 +481,21 @@ function ReaderWorkspaceContent() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compact, mounted])
 
-  useEffect(() => {
-    if (assistantReady && pendingAssistantToggleRef.current) {
+  const handleAssistantListening = useCallback((listening: boolean) => {
+    assistantListeningRef.current = listening
+    if (listening && pendingAssistantToggleRef.current) {
       pendingAssistantToggleRef.current = false
-      const timer = window.setTimeout(() => {
-        window.dispatchEvent(new CustomEvent('feynman-toggle-assistant'))
-      }, 60)
-      return () => window.clearTimeout(timer)
+      window.dispatchEvent(new Event(ASSISTANT_TOGGLE_EVENT))
     }
-  }, [assistantReady])
+  }, [])
 
   const handleToggleAssistant = () => {
-    if (!assistantReady) {
+    if (!assistantListeningRef.current) {
       pendingAssistantToggleRef.current = true
       setAssistantReady(true)
       return
     }
-    window.dispatchEvent(new CustomEvent('feynman-toggle-assistant'))
+    window.dispatchEvent(new Event(ASSISTANT_TOGGLE_EVENT))
   }
 
   const handleSettingsChange = (newSettings: AppSettings) => {
@@ -773,6 +773,7 @@ function ReaderWorkspaceContent() {
               settings={settings}
               books={assistantBooks}
               hideLauncher
+              onListening={handleAssistantListening}
               onOpenSettings={handleOpenApiSettings}
               onQuoteAdded={handleSettingsChange}
               onOpenSource={handleOpenAssistantSource}

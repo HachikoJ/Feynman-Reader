@@ -50,6 +50,7 @@ interface Props {
   settings: AppSettings
   books: Book[]
   hideLauncher?: boolean
+  onListening?: (listening: boolean) => void
   onOpenSettings?: () => void
   onQuoteAdded?: (settings: AppSettings) => void
   onOpenSource?: (source: AssistantSource) => void
@@ -316,7 +317,7 @@ export function clampAssistantPosition(
   }
 }
 
-export default function AssistantWorkspace({ lang, settings, books, hideLauncher = false, onOpenSettings, onQuoteAdded, onOpenSource }: Props) {
+export default function AssistantWorkspace({ lang, settings, books, hideLauncher = false, onListening, onOpenSettings, onQuoteAdded, onOpenSource }: Props) {
   const accountAccess = useAccountAccess()
   const { isAuthenticated, requestLogin } = accountAccess
   const hasSignedInAccount = accountAccess.hasSignedInAccount ?? isAuthenticated
@@ -568,11 +569,13 @@ export default function AssistantWorkspace({ lang, settings, books, hideLauncher
     }
     window.addEventListener(ASSISTANT_OPEN_EVENT, handleOpenRequest)
     window.addEventListener(ASSISTANT_TOGGLE_EVENT, handleToggleRequest)
+    onListening?.(true)
     return () => {
       window.removeEventListener(ASSISTANT_OPEN_EVENT, handleOpenRequest)
       window.removeEventListener(ASSISTANT_TOGGLE_EVENT, handleToggleRequest)
+      onListening?.(false)
     }
-  }, [activateSession, books, isZh])
+  }, [activateSession, books, isZh, onListening])
 
   const activeStreamingLength = activeSessionId ? (streamingReplies[activeSessionId]?.length ?? 0) : 0
 
