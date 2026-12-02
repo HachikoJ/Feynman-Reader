@@ -46,7 +46,7 @@
     "mathjax-full": "^3.2.1",
     "mermaid": "^11.17.2",
     "next": "16.4.6",
-    "openai": "^4.52.0",
+    "openai": "6.0.0",
     "otpauth": "^9.5.1",
     "pdfjs-dist": "^4.10.38",
     "pg": "^8.23.0",
@@ -83,6 +83,10 @@
     },
     "speech-rule-engine": {
       "@xmldom/xmldom": "0.9.12"
-    }
+    },
+    "openai": {
+      "zod": "4.6.6"
+    },
+    "ws": "8.23.0"
   }
 }

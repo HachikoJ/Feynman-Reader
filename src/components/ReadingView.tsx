@@ -306,7 +306,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
     onQuoteAdded?.(nextSettings)
     await flushPendingStoreWrites()
   }
-  
+
   // 用于滚动定位的ref
   const readingTabsRef = useRef<HTMLDivElement>(null)
   const phaseProgressRef = useRef<HTMLDivElement>(null)
@@ -507,7 +507,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
     setLoading(true)
     setAnalyzingInBackground(true)
     setAnalysisError(null)
-    
+
     const systemPrompt = generateSystemPrompt(book.name, lang)
     const newResponses: Record<string, string> = { ...responses }
     const now = Date.now()
@@ -531,7 +531,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
       await flushPendingStoreWrites()
       for (let i = 0; i < LEARNING_PHASES.length; i++) {
         const phase = LEARNING_PHASES[i]
-        
+
         // 如果已经有结果了，跳过
         if (newResponses[phase.id]) continue
 
@@ -542,7 +542,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
         }
         publishAnalysisTask(book.id, { task: phaseTask, responses: newResponses })
         setAnalysisTask(phaseTask)
-        
+
         try {
           const prompt = generatePhasePrompt(book.name, phase.id, lang, Boolean(book.documentContent))
           const requiredHeadings = [...prompt.matchAll(/^##\s+(.+)$/gm)].map(match => match[1].trim())
@@ -769,7 +769,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
     setPracticeError(null)
     setPendingPracticeEvaluation(null)
     setPracticeStatus('evaluating')
-    
+
     try {
       const prompt = generateReviewPrompt(book.name, teachingNote, lang, readingEvidence, {
         readingProgress: book.readingProgress
@@ -1224,7 +1224,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
       setBook(updatedBook)
     }
   }
-  
+
   // 点击教学模拟卡片，跳转并展开记录
   const handleTeachingCardClick = () => {
     if (practiceRecords.length > 0) {
@@ -1234,7 +1234,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
       }, 100)
     }
   }
-  
+
   // 点击角色问答卡片，跳转并展开记录
   const handleQACardClick = () => {
     if (book.qaPracticeRecords && book.qaPracticeRecords.length > 0) {
@@ -1421,8 +1421,8 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                 {lang === 'zh' ? '开始深度学习' : 'Start Deep Learning'}
               </h3>
               <p className="text-[var(--text-secondary)] mb-6">
-                {lang === 'zh' 
-                  ? 'AI 将从6个维度深度分析这本书，帮助你全面理解' 
+                {lang === 'zh'
+                  ? 'AI 将从6个维度深度分析这本书，帮助你全面理解'
                   : 'AI will analyze this book from 6 dimensions'}
               </p>
               <button
@@ -1473,13 +1473,13 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                     : 'Analysis is running in the background. You can switch pages and return to resume.'}
                 </p>
               </div>
-              
+
               <LoadingQuotes lang={lang} quotes={quotes} />
-              
+
               <div className="mt-6 text-center">
                 <p className="text-sm text-[var(--text-secondary)]">
-                  {lang === 'zh' 
-                    ? `正在分析中... 已完成 ${Object.keys(responses).length}/${LEARNING_PHASES.length} 个阶段` 
+                  {lang === 'zh'
+                    ? `正在分析中... 已完成 ${Object.keys(responses).length}/${LEARNING_PHASES.length} 个阶段`
                     : `Analyzing... ${Object.keys(responses).length}/${LEARNING_PHASES.length} phases completed`}
                 </p>
                 <div className="mt-3 progress-bar">
@@ -1510,10 +1510,10 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                         ? `第 ${idx + 1} 阶段：${t(lang, `phases.${p.id}.title`)}`
                         : `Phase ${idx + 1}: ${t(lang, `phases.${p.id}.title`)}`}
                       className={`flex min-w-0 min-h-[92px] flex-col items-center justify-start rounded-xl p-2.5 transition-all sm:p-3 ${
-                        idx === currentPhase 
-                          ? 'bg-[var(--accent)] text-[var(--mac-on-accent,#fff)] scale-105' 
+                        idx === currentPhase
+                          ? 'bg-[var(--accent)] text-[var(--mac-on-accent,#fff)] scale-105'
                           : responses[p.id]
-                            ? 'bg-[var(--bg-secondary)] hover:bg-[var(--border)]' 
+                            ? 'bg-[var(--bg-secondary)] hover:bg-[var(--border)]'
                             : 'bg-[var(--bg-secondary)] opacity-30 cursor-not-allowed'
                       }`}
                     >
@@ -1527,7 +1527,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                 <div className="mt-4 progress-bar">
                   <div className="progress-fill" style={{ width: `${(completedPhaseCount / LEARNING_PHASES.length) * 100}%` }} />
                 </div>
-                
+
                 {analyzingInBackground && (
                   <div className="mt-4 text-center">
                     <p className="inline-flex items-center gap-1.5 text-xs text-[var(--status-warning-fg,#b45309)]">
@@ -1611,8 +1611,8 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                         {lang === 'zh' ? '此阶段尚未解锁' : 'This Phase is Locked'}
                       </p>
                       <p className="text-sm text-[var(--text-secondary)]">
-                        {lang === 'zh' 
-                          ? '请先完成前面的阶段才能查看此内容' 
+                        {lang === 'zh'
+                          ? '请先完成前面的阶段才能查看此内容'
                           : 'Complete previous phases to unlock this content'}
                       </p>
                     </div>
@@ -1640,7 +1640,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
           {/* 成绩概览卡片 */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* 教学模拟成绩 */}
-            <div 
+            <div
               onClick={handleTeachingCardClick}
               className={`card border-2 border-[var(--accent)]/25 bg-gradient-to-br from-[var(--accent)]/10 to-[var(--accent-secondary)]/8 transition-all ${
                 practiceRecords.length > 0 ? 'cursor-pointer hover:border-[var(--accent)]/55 hover:shadow-lg hover:scale-[1.02]' : ''
@@ -1657,7 +1657,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                   </span>
                 )}
               </div>
-              
+
               {practiceRecords.length > 0 ? (
                 <div className="flex items-center justify-between">
                   <div>
@@ -1684,7 +1684,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                   <div className="text-sm">{lang === 'zh' ? '还没有记录' : 'No records yet'}</div>
                 </div>
               )}
-              
+
               {practiceRecords.length > 0 && (
                 <div className="mt-3 border-t border-[var(--accent)]/20 pt-3 text-center">
                   <span className="text-xs text-[var(--accent)]">
@@ -1695,7 +1695,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
             </div>
 
             {/* 角色问答成绩 */}
-            <div 
+            <div
               onClick={handleQACardClick}
               className={`card bg-gradient-to-br from-green-500/10 to-teal-500/10 border-2 border-green-500/30 transition-all ${
                 book.qaPracticeRecords && book.qaPracticeRecords.length > 0 ? 'cursor-pointer hover:border-green-500/60 hover:shadow-lg hover:scale-[1.02]' : ''
@@ -1712,7 +1712,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                   </span>
                 )}
               </div>
-              
+
               {book.qaPracticeRecords && book.qaPracticeRecords.length > 0 ? (
                 (() => {
                   const latestRecord = book.qaPracticeRecords[book.qaPracticeRecords.length - 1]
@@ -1722,7 +1722,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                   const avgScore = answeredQuestions.length > 0
                     ? Math.round(answeredQuestions.reduce((sum, q) => sum + (q.score || 0), 0) / answeredQuestions.length)
                     : 0
-                  
+
                   return (
                     <>
                       <div className="flex items-center justify-between">
@@ -1805,7 +1805,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                       {lang === 'zh' ? '阅读完成条件' : 'Completion Requirements'}
                     </h3>
                     <p className="text-sm text-[var(--text-secondary)]">
-                      {lang === 'zh' 
+                      {lang === 'zh'
                         ? '同一学习会话：教学模拟 60分+ ｜ 角色问答全部 60分+'
                         : 'Same session: Teaching 60+ | All Q&A 60+'}
                     </p>
@@ -1977,7 +1977,7 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                   <AppIcon name="chevronDown" tone="muted" size={18} className={`transition-transform duration-200 ${showPracticeHistory ? 'rotate-180' : ''}`} />
                 </button>
               </div>
-              
+
               {showPracticeHistory && (
                 <div className="mt-4 space-y-4 animate-fade-in">
                   {practiceRecords.slice().reverse().map(record => (
@@ -2398,8 +2398,8 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
                 {lang === 'zh' ? '相关推荐已锁定' : 'Recommendations Locked'}
               </h3>
               <p className="text-[var(--text-secondary)] mb-4">
-                {lang === 'zh' 
-                  ? '完成阅读后，系统将为你推荐相关书籍，帮助你继续深入探索' 
+                {lang === 'zh'
+                  ? '完成阅读后，系统将为你推荐相关书籍，帮助你继续深入探索'
                   : 'Complete reading to unlock book recommendations'}
               </p>
               <div className="inline-block px-4 py-2 bg-[var(--status-warning-bg,rgba(217,119,6,0.1))] border border-[var(--status-warning-border,rgba(217,119,6,0.3))] rounded-lg">
@@ -2411,9 +2411,9 @@ export default function ReadingView({ book: initialBook, apiKey, lang, quotes = 
               </div>
             </div>
           ) : (
-            <BookRecommendations 
-              book={book} 
-              apiKey={apiKey} 
+            <BookRecommendations
+              book={book}
+              apiKey={apiKey}
               lang={lang}
               quotes={quotes}
               recommendations={recommendations}

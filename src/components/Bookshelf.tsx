@@ -187,12 +187,12 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
   const [searchOpen, setSearchOpen] = useState(false)
   const [selectedListId, setSelectedListId] = useState<string | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
-  
+
   // 批量管理相关状态
   const [batchMode, setBatchMode] = useState(false)
   const [selectedBooks, setSelectedBooks] = useState<Set<string>>(new Set())
   const [showBatchDeleteConfirm, setShowBatchDeleteConfirm] = useState(false)
-  
+
   // 标签管理相关状态
   const [editingTags, setEditingTags] = useState<BookTag[]>([])
   const [newTagName, setNewTagName] = useState('')
@@ -209,7 +209,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
   const [tagToDelete, setTagToDelete] = useState<BookTag | null>(null)
   const [virtualListMetrics, setVirtualListMetrics] = useState({ itemHeight: 210, height: 640 })
   const getCategoryLabel = (category: string) => lang === 'zh' ? category : (categoryLabelsEn[category] || category)
-  
+
   const descTextareaRef = useRef<HTMLTextAreaElement>(null)
 
   // 自动调整 textarea 高度
@@ -262,10 +262,10 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
     const refreshBooks = () => {
       setBooks(getBooks())
     }
-    
+
     // 监听窗口焦点，当用户切换回来时刷新
     window.addEventListener('focus', refreshBooks)
-    
+
     return () => {
       window.removeEventListener('focus', refreshBooks)
     }
@@ -368,7 +368,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
         updateBook(bookId, { tags })
         await flushPendingStoreWrites()
         setBooks(getBooks())
-        
+
         // 如果正在编辑这本书，同时更新编辑状态
         if (editingBook && editingBook.id === bookId) {
           setEditingTags(tags)
@@ -552,7 +552,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
     setNewBookDesc(book.description || '')
     setNewBookCover(book.cover || '')
     setEditingTags(book.tags || [])
-    
+
     // 等待 DOM 更新后调整 textarea 高度
     setTimeout(() => {
       autoResizeTextarea(descTextareaRef.current)
@@ -576,33 +576,33 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
 
   const handleAddTag = () => {
     if (!newTagName.trim() || !newTagCategory.trim()) return
-    
+
     // 如果选择了"其他"，使用自定义分类名
-    const finalCategory = newTagCategory === '其他' 
+    const finalCategory = newTagCategory === '其他'
       ? (customCategory.trim() || '其他')
       : newTagCategory
-    
+
     const newTag: BookTag = {
       name: newTagName.trim(),
       category: finalCategory
     }
-    
+
     // 检查是否已存在相同的标签
-    const exists = editingTags.some(tag => 
+    const exists = editingTags.some(tag =>
       tag.name === newTag.name && tag.category === newTag.category
     )
-    
+
     if (!exists) {
       setEditingTags([...editingTags, newTag])
     }
-    
+
     setNewTagName('')
     setNewTagCategory('社科')
     setCustomCategory('')
   }
 
   const handleRemoveTag = (tagToRemove: BookTag) => {
-    setEditingTags(editingTags.filter(tag => 
+    setEditingTags(editingTags.filter(tag =>
       !(tag.name === tagToRemove.name && tag.category === tagToRemove.category)
     ))
   }
@@ -721,7 +721,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
 
   // 统计使用某个标签的书籍数量
   const countBooksWithTag = (tag: BookTag): number => {
-    return books.filter(book => 
+    return books.filter(book =>
       book.tags?.some(t => t.name === tag.name && t.category === tag.category)
     ).length
   }
@@ -776,13 +776,13 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
     // 状态会在用户真正开始学习时改变（开始阶段学习、提交实践等）
     onSelectBook(book)
   }
-  
+
   // 批量管理相关函数
   const toggleBatchMode = () => {
     setBatchMode(!batchMode)
     setSelectedBooks(new Set())
   }
-  
+
   const toggleBookSelection = (bookId: string) => {
     const newSelected = new Set(selectedBooks)
     if (newSelected.has(bookId)) {
@@ -792,16 +792,16 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
     }
     setSelectedBooks(newSelected)
   }
-  
+
   const selectAll = () => {
     const allIds = new Set(filteredBooks.map(b => b.id))
     setSelectedBooks(allIds)
   }
-  
+
   const deselectAll = () => {
     setSelectedBooks(new Set())
   }
-  
+
   const handleBatchDelete = () => {
     if (!isAuthenticated) {
       requestLogin(lang === 'zh' ? '登录后才能批量管理书籍。' : 'Sign in to manage books in bulk.')
@@ -809,7 +809,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
     }
     setShowBatchDeleteConfirm(true)
   }
-  
+
   const confirmBatchDelete = async () => {
     if (bookMutationInFlightRef.current || selectedBooks.size === 0) return
     // P1 新增：使用撤销/重做管理器
@@ -1483,10 +1483,10 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                 {lang === 'zh' ? '取消全选' : 'Deselect All'}
               </button>
             </div>
-            
+
             {selectedBooks.size > 0 && (
               <div className="flex gap-2">
-                <button 
+                <button
                   onClick={handleBatchDelete}
                   className="btn-secondary text-sm py-2 text-[var(--status-danger-fg)] border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] hover:opacity-90"
                 >
@@ -1513,8 +1513,8 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                   <button
                     onClick={() => { setSelectedCategory(null); setSelectedTag(null) }}
                     className={`px-3 py-1 rounded-full text-sm transition-colors ${
-                      !selectedCategory 
-                        ? 'bg-[var(--accent)] text-[var(--mac-on-accent)]' 
+                      !selectedCategory
+                        ? 'bg-[var(--accent)] text-[var(--mac-on-accent)]'
                         : 'bg-[var(--bg-secondary)] hover:bg-[var(--accent)]/20'
                     }`}
                   >
@@ -1525,8 +1525,8 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                       key={category}
                       onClick={() => { setSelectedCategory(category); setSelectedTag(null) }}
                       className={`px-3 py-1 rounded-full text-sm transition-colors ${
-                        selectedCategory === category 
-                          ? 'bg-[var(--accent)] text-[var(--mac-on-accent)]' 
+                        selectedCategory === category
+                          ? 'bg-[var(--accent)] text-[var(--mac-on-accent)]'
                           : 'bg-[var(--bg-secondary)] hover:bg-[var(--accent)]/20'
                       }`}
                     >
@@ -1535,12 +1535,12 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                   ))}
                 </div>
               </div>
-              
+
               {/* 具体标签筛选 */}
               <div>
                 <div className="mb-2 flex items-center gap-1.5 text-xs text-[var(--text-secondary)]"><AppIcon name="tag" tone="violet" size={14} />{lang === 'zh' ? '标签' : 'Tags'}</div>
                 <div className="flex flex-wrap gap-2">
-                  {(selectedCategory 
+                  {(selectedCategory
                     ? allTags.filter(tag => tag.category === selectedCategory)
                     : allTags
                   ).map(tag => (
@@ -1548,8 +1548,8 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                       key={`${tag.category}:${tag.name}`}
                       onClick={() => setSelectedTag(selectedTag === tag.name ? null : tag.name)}
                       className={`px-3 py-1 rounded-full text-sm transition-colors ${
-                        selectedTag === tag.name 
-                          ? 'bg-[var(--accent)] text-[var(--mac-on-accent)]' 
+                        selectedTag === tag.name
+                          ? 'bg-[var(--accent)] text-[var(--mac-on-accent)]'
                           : 'bg-[var(--bg-secondary)] hover:bg-[var(--accent)]/20'
                       }`}
                     >
@@ -1611,7 +1611,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                   />
                 </div>
               )}
-              
+
               {/* Cover */}
               <div
                 className="bookshelf-book-cover relative aspect-[3/4] bg-[var(--bg-secondary)]"
@@ -1799,7 +1799,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                 <AppIcon name="close" size={20} />
               </button>
             </div>
-            
+
             <div className="product-dialog-body">
             <div className="space-y-4">
               {!editingBook && (
@@ -1885,7 +1885,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                   autoFocus
                 />
               </div>
-              
+
               {/* Author */}
               <div className="product-dialog-section">
                 <label className="product-dialog-label">
@@ -1921,12 +1921,12 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                 <label className="product-dialog-label flex items-center gap-2">
                   <AppIcon name="tag" size={16} />{lang === 'zh' ? '标签' : 'Tags'}
                 </label>
-                
+
                 {/* Existing Tags */}
                 {editingTags.length > 0 && (
                   <div className="flex flex-wrap gap-2 mb-3">
                     {editingTags.map((tag, index) => (
-                      <div 
+                      <div
                         key={index}
                         className="product-dialog-tag flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm text-[var(--text-primary)]"
                       >
@@ -1944,7 +1944,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                     ))}
                   </div>
                 )}
-                
+
                 {/* Add New Tag */}
                 <div className="space-y-3">
                   <div className="text-xs font-medium text-[var(--text-secondary)] mb-2">
@@ -2002,7 +2002,7 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                     {lang === 'zh' ? '添加标签' : 'Add Tag'}
                   </button>
                 </div>
-                
+
                 {editingBook && (
                   <button
                     onClick={() => handleGenerateTags(editingBook.id, newBookName, newBookAuthor, newBookDesc)}
@@ -2133,8 +2133,8 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                 {lang === 'zh' ? '批量删除确认' : 'Batch Delete Confirm'}
               </h2>
               <p className="text-[var(--text-secondary)] mb-2">
-                {lang === 'zh' 
-                  ? `确定要删除选中的 ${selectedBooks.size} 本书吗？` 
+                {lang === 'zh'
+                  ? `确定要删除选中的 ${selectedBooks.size} 本书吗？`
                   : `Delete ${selectedBooks.size} selected books?`}
               </p>
               <p className="text-sm text-[var(--status-danger-fg)] mb-6">
@@ -2198,8 +2198,8 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                     {lang === 'zh' ? '重要提示' : 'Important Notice'}
                   </h3>
                   <p className="text-sm text-[var(--text-secondary)]">
-                    {lang === 'zh' 
-                      ? '标签和分类是重要的索引信息。修改或删除标签会影响所有使用该标签的书籍，请谨慎操作。' 
+                    {lang === 'zh'
+                      ? '标签和分类是重要的索引信息。修改或删除标签会影响所有使用该标签的书籍，请谨慎操作。'
                       : 'Tags and categories are important index information. Modifying or deleting tags will affect all books using them. Please proceed with caution.'}
                   </p>
                 </div>
@@ -2219,14 +2219,14 @@ export default function Bookshelf({ lang, onSelectBook, onOpenSettings, sidebarS
                         ({categoryTags.length} {lang === 'zh' ? '个标签' : 'tags'})
                       </span>
                     </h3>
-                    
+
                     <div className="space-y-2">
                       {categoryTags.map(tag => {
                         const bookCount = countBooksWithTag(tag)
                         const isEditing = editingGlobalTag?.name === tag.name && editingGlobalTag?.category === tag.category
-                        
+
                         return (
-                          <div 
+                          <div
                             key={`${tag.category}:${tag.name}`}
                             className={`p-3 bg-[var(--bg-secondary)] rounded-lg ${isEditing ? 'border-2 border-[var(--accent)]' : ''}`}
                           >

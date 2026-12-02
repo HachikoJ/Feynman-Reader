@@ -1,6 +1,5 @@
 /** @jest-environment jsdom */
 
-import 'openai/shims/node'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import DocumentUpload from '../DocumentUpload'
 import { parseDocument } from '@/lib/document-parser'

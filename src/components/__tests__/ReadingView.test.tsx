@@ -1,6 +1,5 @@
 /** @jest-environment jsdom */
 
-import 'openai/shims/node'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import ReadingView from '../ReadingView'
 import { Book } from '@/lib/store'

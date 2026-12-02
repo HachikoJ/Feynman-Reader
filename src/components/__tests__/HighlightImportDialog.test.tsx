@@ -1,6 +1,5 @@
 /** @jest-environment jsdom */
 
-import 'openai/shims/node'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import HighlightImportDialog from '../HighlightImportDialog'
 import * as store from '@/lib/store'
